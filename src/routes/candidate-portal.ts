@@ -2,7 +2,8 @@ import { Hono } from 'hono'
 import { sign, verify } from 'hono/jwt'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { renderLayout } from './public'
-import { rateLimiter, verifyTurnstileToken } from '../middleware/security'
+import { rateLimiter, verifyTurnstileToken, resolveJwtSecret, escapeHtml } from '../middleware/security'
+import { buildPortalOrigin, authenticateOrRegisterPortalAccount, sendMagicLinkEmail } from '../services/portal-auth'
 
 export const candidatePortalRouter = new Hono()
 
@@ -76,28 +77,45 @@ candidatePortalRouter.get('/:locale/candidate/login', (c) => {
     }
   }[locale];
 
+  const pwdLabels: Record<string, { pwdLabel: string; pwdPlh: string; pwdBtn: string; orMagic: string }> = {
+    ar: { pwdLabel: 'كلمة المرور (٨ أحرف على الأقل - يُنشأ الحساب تلقائياً لأول مرة)', pwdPlh: '••••••••', pwdBtn: 'دخول / إنشاء حساب فوري 🔐', orMagic: 'أو اطلب رابط دخول عبر البريد' },
+    en: { pwdLabel: 'Password (min 8 chars — auto-creates account on first sign-in)', pwdPlh: '••••••••', pwdBtn: 'Sign In / Create Account 🔐', orMagic: 'Or send Magic Link via Email' },
+    tr: { pwdLabel: 'Şifre (en az 8 karakter — ilk girişte hesap otomatik oluşturulur)', pwdPlh: '••••••••', pwdBtn: 'Giriş Yap / Hesap Oluştur 🔐', orMagic: 'Veya E-posta ile Sihirli Bağlantı Gönder' },
+    ru: { pwdLabel: 'Пароль (мин. 8 символов — аккаунт создается при первом входе)', pwdPlh: '••••••••', pwdBtn: 'Войти / Создать аккаунт 🔐', orMagic: 'Или отправить ссылку на почту' },
+    fa: { pwdLabel: 'رمز عبور (حداقل ۸ کاراکتر - ساخت خودکار حساب در اولین ورود)', pwdPlh: '••••••••', pwdBtn: 'ورود / ثبت‌نام فوری 🔐', orMagic: 'یا ارسال لینک جادویی به ایمیل' },
+    ur: { pwdLabel: 'پاس ورڈ (کم از کم 8 حروف — پہلی بار خودکار اکاؤنٹ بن جائے گا)', pwdPlh: '••••••••', pwdBtn: 'لاگ ان / اکاؤنٹ بنائیں 🔐', orMagic: 'یا ای میل پر میجک لنک بھیجیں' }
+  };
+  const p = pwdLabels[locale] || pwdLabels.en;
   const siteKey = (c.env as any)?.TURNSTILE_SITE_KEY || '1x00000000000000000000AA';
   const html = `
     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
-    <div class="container" style="max-width: 500px; padding: 80px 20px;">
+    <div class="container" style="max-width: 520px; padding: 80px 20px;">
       <div class="glass-card" style="padding: 40px; border-radius: var(--radius-lg); text-align: center;">
         <i class="fa-solid fa-graduation-cap" style="font-size: 3rem; color: var(--accent); margin-bottom: 20px; filter: drop-shadow(0 4px 10px var(--accent-light));"></i>
         <h1 style="font-size: 1.8rem; font-weight: 800; color: var(--text-dark); margin-bottom: 8px;">${t.title}</h1>
-        <p style="color: var(--text-muted); font-size: 0.95rem; margin-bottom: 30px;">${t.subtitle}</p>
+        <p style="color: var(--text-muted); font-size: 0.95rem; margin-bottom: 28px;">${t.subtitle}</p>
 
         <form id="cand-login-form">
           <input type="hidden" name="locale" value="${locale}">
-          <div style="margin-bottom: 24px; text-align: left;">
+          <div style="margin-bottom: 18px; text-align: start;">
             <label style="display: block; font-weight: 700; color: var(--text-dark); margin-bottom: 8px;">${t.emailLabel}</label>
-            <input type="email" name="email" required placeholder="${t.emailPlh}" style="width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-site); color: var(--text-dark); outline: none;">
+            <input type="email" id="cand-email" name="email" required placeholder="${t.emailPlh}" style="width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-site); color: var(--text-dark); outline: none;">
+          </div>
+
+          <div style="margin-bottom: 20px; text-align: start;">
+            <label style="display: block; font-weight: 700; color: var(--text-dark); margin-bottom: 8px; font-size: 0.88rem;">${p.pwdLabel}</label>
+            <input type="password" id="cand-password" name="password" minlength="8" maxlength="128" placeholder="${p.pwdPlh}" style="width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-site); color: var(--text-dark); outline: none;">
           </div>
 
           <div style="margin-bottom: 20px; display: flex; justify-content: center;">
             <div id="candidate-login-turnstile" class="cf-turnstile" data-sitekey="${siteKey}" data-action="candidate-login" data-theme="light"></div>
           </div>
 
-          <button type="submit" id="loginBtn" class="btn-sidebar-apply" style="border: none;">${t.submitBtn}</button>
+          <button type="button" id="candPwdBtn" class="btn-sidebar-apply" style="border: none; margin-bottom: 10px;">${p.pwdBtn}</button>
+          <button type="submit" id="loginBtn" class="btn-apply-now" style="width: 100%; justify-content: center;">${p.orMagic}</button>
         </form>
+
+        <div id="cand-error" style="display: none; background: #fef2f2; border: 1px solid #fecaca; padding: 14px; border-radius: var(--radius-md); color: #991b1b; font-weight: 600; margin-top: 16px; font-size: 0.9rem;"></div>
 
         <div id="login-success" style="display: none; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 16px; border-radius: var(--radius-md); color: #166534; font-weight: 600; margin-top: 20px; font-size: 0.95rem;">
           ${t.successMsg}
@@ -111,7 +129,48 @@ candidatePortalRouter.get('/:locale/candidate/login', (c) => {
     </div>
 
     <script>
-      document.getElementById('cand-login-form').addEventListener('submit', async function(e) {
+      const candForm = document.getElementById('cand-login-form');
+      const candErrBox = document.getElementById('cand-error');
+      const showCandErr = (msg) => { candErrBox.textContent = msg; candErrBox.style.display = 'block'; };
+
+      document.getElementById('candPwdBtn').addEventListener('click', async function() {
+        const email = document.getElementById('cand-email').value.trim();
+        const password = document.getElementById('cand-password').value;
+        const btn = document.getElementById('candPwdBtn');
+        candErrBox.style.display = 'none';
+        if (!email || !password || password.length < 8) {
+          return showCandErr('${locale === 'ar' ? 'يرجى إدخال البريد الإلكتروني وكلمة مرور من 8 أحرف على الأقل.' : 'Please enter a valid email and a password of at least 8 characters.'}');
+        }
+        const formData = new FormData(candForm);
+        btn.disabled = true;
+        btn.innerText = "${t.loading}";
+        try {
+          const res = await fetch('/api/candidate/auth-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email,
+              password,
+              locale: candForm.locale.value,
+              'cf-turnstile-response': formData.get('cf-turnstile-response') || ''
+            })
+          });
+          const data = await res.json();
+          if (res.ok && data.redirectUrl) {
+            window.location.href = data.redirectUrl;
+            return;
+          }
+          showCandErr(data.error || 'Authentication failed.');
+        } catch (err) {
+          showCandErr('Network error. Please try again.');
+        } finally {
+          if (window.turnstile) window.turnstile.reset('#candidate-login-turnstile');
+          btn.innerText = "${p.pwdBtn}";
+          btn.disabled = false;
+        }
+      });
+
+      candForm.addEventListener('submit', async function(e) {
         e.preventDefault();
         const form = e.target;
         const formData = new FormData(form);
@@ -122,6 +181,7 @@ candidatePortalRouter.get('/:locale/candidate/login', (c) => {
         
         btn.innerText = "${t.loading}";
         btn.disabled = true;
+        candErrBox.style.display = 'none';
         successDiv.style.display = 'none';
         devDiv.style.display = 'none';
 
@@ -138,6 +198,7 @@ candidatePortalRouter.get('/:locale/candidate/login', (c) => {
 
           const data = await res.json();
           if (res.ok) {
+            successDiv.textContent = data.message || "${t.successMsg}";
             successDiv.style.display = 'block';
             if (data.devLink) {
               devLink.href = data.devLink;
@@ -145,15 +206,15 @@ candidatePortalRouter.get('/:locale/candidate/login', (c) => {
               devDiv.style.display = 'block';
             }
           } else {
-            alert(data.error || 'Request failed. Please try again.');
+            showCandErr(data.error || 'Request failed. Please try again.');
           }
         } catch(err) {
-          alert('Network error. Please try again.');
+          showCandErr('Network error. Please try again.');
         } finally {
           if (window.turnstile) {
             window.turnstile.reset('#candidate-login-turnstile');
           }
-          btn.innerText = "${t.submitBtn}";
+          btn.innerText = "${p.orMagic}";
           btn.disabled = false;
         }
       });
@@ -163,40 +224,102 @@ candidatePortalRouter.get('/:locale/candidate/login', (c) => {
   return c.html(renderLayout(c, t.title, html, locale));
 })
 
-// Magic Link Request for Candidates
-candidatePortalRouter.post('/api/candidate/request-magic', rateLimiter(3, 10), async (c) => {
+// Native Password Sign-In / Auto-Registration for Candidates (PBKDF2-SHA256 on D1)
+candidatePortalRouter.post('/api/candidate/auth-password', rateLimiter(5, 10), async (c) => {
   const env: any = c.env;
-  const body = await c.req.json();
-  const { email, locale } = body;
+  let body: any = {};
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON payload' }, 400);
+  }
+  const { email, password, locale } = body;
+  const safeLocale = ['ar', 'en', 'tr', 'ru', 'fa', 'ur'].includes(locale) ? locale : 'ar';
 
   const tsCheck = await verifyTurnstileToken(c, body['cf-turnstile-response'], 'candidate-login');
   if (!tsCheck.ok) {
     return c.json({ error: tsCheck.error || 'Captcha verification failed.', details: tsCheck.details }, tsCheck.status || 403);
   }
 
-  if (!email) {
-    return c.json({ error: 'Email is required' }, 400);
+  try {
+    const authRes = await authenticateOrRegisterPortalAccount(env.DB, 'candidate', email, String(password || ''));
+    if (!authRes.ok) {
+      return c.json({ error: authRes.error || 'Authentication failed.' }, 401);
+    }
+
+    const jwtSecret = resolveJwtSecret(env);
+    const cookieToken = await sign({
+      email: String(email).trim().toLowerCase(),
+      exp: Math.floor(Date.now() / 1000) + (7 * 24 * 60 * 60)
+    }, jwtSecret, 'HS256');
+
+    setCookie(c, COOKIE_NAME, cookieToken, {
+      path: '/',
+      secure: env.ENVIRONMENT === 'production',
+      httpOnly: true,
+      maxAge: 7 * 24 * 60 * 60,
+      sameSite: 'Lax'
+    });
+
+    return c.json({
+      success: true,
+      created: authRes.created,
+      redirectUrl: `/${safeLocale}/candidate/dashboard`
+    });
+  } catch (err: any) {
+    return c.json({ error: 'Authentication error: ' + err.message }, 500);
+  }
+})
+
+// Magic Link Request for Candidates (HTTPS + Transactional Email Delivery)
+candidatePortalRouter.post('/api/candidate/request-magic', rateLimiter(3, 10), async (c) => {
+  const env: any = c.env;
+  const body = await c.req.json();
+  const { email, locale } = body;
+  const safeLocale = ['ar', 'en', 'tr', 'ru', 'fa', 'ur'].includes(locale) ? locale : 'ar';
+
+  const tsCheck = await verifyTurnstileToken(c, body['cf-turnstile-response'], 'candidate-login');
+  if (!tsCheck.ok) {
+    return c.json({ error: tsCheck.error || 'Captcha verification failed.', details: tsCheck.details }, tsCheck.status || 403);
+  }
+
+  if (!email || !String(email).includes('@')) {
+    return c.json({ error: 'Valid email is required' }, 400);
   }
 
   try {
-    const jwtSecret = env.JWT_SECRET || 'change-me-in-production-secure-key';
+    const jwtSecret = resolveJwtSecret(env);
     const expiration = Math.floor(Date.now() / 1000) + (15 * 60); // 15 mins
+    const cleanEmail = String(email).trim().toLowerCase();
     
     // Sign magic token
     const token = await sign({
-      email: email.toLowerCase(),
+      email: cleanEmail,
       exp: expiration,
       action: 'candidate-magic'
-    }, jwtSecret);
+    }, jwtSecret, 'HS256');
 
-    const magicUrl = `http://${c.req.header('host') || 'localhost:8787'}/candidate/verify?token=${token}&locale=${locale}`;
-    
-    console.log(`[CANDIDATE MAGIC URL] Magic link for ${email}: ${magicUrl}`);
-
+    const origin = buildPortalOrigin(c, env);
+    const magicUrl = `${origin}/candidate/verify?token=${encodeURIComponent(token)}&locale=${safeLocale}`;
     const isDev = env.ENVIRONMENT === 'development' || !env.ENVIRONMENT;
+    const mailResult = await sendMagicLinkEmail(env, {
+      to: cleanEmail,
+      magicUrl,
+      locale: safeLocale,
+      role: 'candidate'
+    });
+
+    if (!mailResult.delivered && !isDev) {
+      return c.json({
+        error: safeLocale === 'ar'
+          ? 'خدمة الروابط البريدية قيد الصيانة؛ يرجى إدخال كلمة مرور أعلاه والنقر على "دخول / إنشاء حساب فوري 🔐".'
+          : 'Email magic links are temporarily unavailable; please enter a password above and click "Sign In / Create Account 🔐".'
+      }, 503);
+    }
     
     return c.json({
       success: true,
+      delivered: mailResult.delivered,
       devLink: isDev ? magicUrl : null
     });
 
@@ -209,14 +332,15 @@ candidatePortalRouter.post('/api/candidate/request-magic', rateLimiter(3, 10), a
 candidatePortalRouter.get('/candidate/verify', async (c) => {
   const env: any = c.env;
   const token = c.req.query('token');
-  const locale = (c.req.query('locale') || 'ar') as 'ar' | 'en' | 'tr' | 'ru' | 'fa' | 'ur';
+  const rawLocale = c.req.query('locale') || 'ar';
+  const locale = (['ar', 'en', 'tr', 'ru', 'fa', 'ur'].includes(rawLocale) ? rawLocale : 'ar') as 'ar' | 'en' | 'tr' | 'ru' | 'fa' | 'ur';
 
   if (!token) {
     return c.text('Token parameter missing', 400);
   }
 
   try {
-    const jwtSecret = env.JWT_SECRET || 'change-me-in-production-secure-key';
+    const jwtSecret = resolveJwtSecret(env);
     const payload = await verify(token, jwtSecret, 'HS256');
 
     if (payload.action !== 'candidate-magic') {
@@ -264,9 +388,9 @@ candidatePortalRouter.get('/:locale/candidate/dashboard', async (c) => {
 
   let candidateEmail = '';
   try {
-    const jwtSecret = env.JWT_SECRET || 'change-me-in-production-secure-key';
+    const jwtSecret = resolveJwtSecret(env);
     const payload = await verify(cookieVal, jwtSecret, 'HS256');
-    candidateEmail = payload.email as string;
+    candidateEmail = String(payload.email || '').toLowerCase();
   } catch (err) {
     return c.redirect(`/${locale}/candidate/login`);
   }
@@ -432,12 +556,15 @@ candidatePortalRouter.get('/:locale/candidate/dashboard', async (c) => {
       }
       return filtered.map((app: any) => {
         const job = jobsMap.get(app.jobId) || { title_ar: 'Job Posting', title_en: 'Job Posting', company: 'Company', slug: '' };
-        const title = locale === 'ar' ? (job.title_ar || job.title_en) : (locale === 'tr' ? (job.title_tr || job.title_en) : job.title_en);
-        const quizText = app.quizScore ? `${app.quizScore}%` : '';
+        const title = escapeHtml(locale === 'ar' ? (job.title_ar || job.title_en) : (locale === 'tr' ? (job.title_tr || job.title_en) : job.title_en));
+        const safeComp = escapeHtml(job.company || 'Company');
+        const safeSlug = encodeURIComponent(String(job.slug || ''));
+        const safeAppId = escapeHtml(String(app.id || '').replace(/[^a-zA-Z0-9._-]/g, ''));
+        const quizText = app.quizScore ? escapeHtml(`${app.quizScore}`) : '';
         return `
-          <div class="kanban-card" draggable="true" ondragstart="drag(event)" id="app-card-${app.id}" style="background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 12px; box-shadow: var(--shadow-sm); cursor: grab; transition: var(--t-base);">
-            <div style="font-size: 0.8rem; color: var(--text-muted); font-weight: 600; margin-bottom: 4px;">${job.company}</div>
-            <a href="/${locale}/jobs/${job.slug}" target="_blank" style="font-weight: 700; color: var(--text-heading); font-size: 0.95rem; display: block; margin-bottom: 8px; line-height: 1.3;">${title}</a>
+          <div class="kanban-card" draggable="true" ondragstart="drag(event)" id="app-card-${safeAppId}" style="background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 12px; box-shadow: var(--shadow-sm); cursor: grab; transition: var(--t-base);">
+            <div style="font-size: 0.8rem; color: var(--text-muted); font-weight: 600; margin-bottom: 4px;">${safeComp}</div>
+            <a href="/${locale}/jobs/${safeSlug}" target="_blank" style="font-weight: 700; color: var(--text-heading); font-size: 0.95rem; display: block; margin-bottom: 8px; line-height: 1.3;">${title}</a>
             <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; border-top: 1px solid var(--border); padding-top: 8px; margin-top: 8px; color: var(--text-muted);">
               <span><i class="fa-solid fa-clock"></i> ${new Date(app.createdAt).toLocaleDateString(locale === 'ar' ? 'ar-EG' : 'en-US')}</span>
               ${app.quizScore ? `<span style="font-weight: 700; color: var(--primary);"><i class="fa-solid fa-award"></i> ${quizText}</span>` : ''}
@@ -540,8 +667,9 @@ candidatePortalRouter.get('/:locale/candidate/dashboard', async (c) => {
               <tbody>
                 ${rawApps.map((app: any) => {
                   const job = jobsMap.get(app.jobId) || { title_ar: 'Job Posting', title_en: 'Job Posting', company: 'Company', slug: '' };
-                  const title = locale === 'ar' ? job.title_ar : job.title_en;
-                  const quizText = app.quizScore ? app.quizScore : '--';
+                  const title = escapeHtml(locale === 'ar' ? (job.title_ar || job.title_en) : job.title_en);
+                  const safeSlug = encodeURIComponent(String(job.slug || ''));
+                  const quizText = escapeHtml(app.quizScore ? app.quizScore : '--');
                   
                   let statusText = t.statusApplied;
                   let statusColor = '#3b82f6';
@@ -552,7 +680,7 @@ candidatePortalRouter.get('/:locale/candidate/dashboard', async (c) => {
                   return `
                     <tr style="border-bottom: 1px solid var(--border);">
                       <td style="padding: 12px;">
-                        <a href="/${locale}/jobs/${job.slug}" target="_blank" style="font-weight: 700; color: var(--text-heading);">${title}</a>
+                        <a href="/${locale}/jobs/${safeSlug}" target="_blank" style="font-weight: 700; color: var(--text-heading);">${title}</a>
                       </td>
                       <td style="padding: 12px; color: var(--text-muted);">${new Date(app.createdAt).toLocaleDateString()}</td>
                       <td style="padding: 12px; font-weight: 600;">${quizText}</td>
@@ -576,7 +704,7 @@ candidatePortalRouter.get('/:locale/candidate/dashboard', async (c) => {
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 40px; flex-wrap: wrap; gap: 20px;">
           <div>
             <h1 style="font-size: 2.25rem; font-weight: 800; color: var(--text-dark);">${t.title}</h1>
-            <p style="color: var(--text-muted); font-weight: 600;">${t.welcome}</p>
+            <p style="color: var(--text-muted); font-weight: 600;">${escapeHtml(t.welcome)}</p>
           </div>
           <a href="/candidate/logout" class="btn-apply-now" style="border: 1px solid hsl(0, 100%, 65%); color: hsl(0, 100%, 55%); padding: 10px 24px; font-weight: 700; background: transparent;"><i class="fa-solid fa-arrow-right-from-bracket"></i> ${t.logout}</a>
         </div>
@@ -774,13 +902,14 @@ candidatePortalRouter.post('/api/candidate/update-app-status', async (c) => {
   }
 
   try {
-    const jwtSecret = env.JWT_SECRET || 'change-me-in-production-secure-key';
+    const jwtSecret = resolveJwtSecret(env);
     const payload = await verify(cookieVal, jwtSecret, 'HS256');
-    const candidateEmail = payload.email as string;
+    const candidateEmail = String(payload.email || '').toLowerCase();
 
     const { appId, status } = await c.req.json();
-    if (!appId || !status) {
-      return c.json({ error: 'Missing app ID or status' }, 400);
+    const ALLOWED_STATUSES = new Set(['applied', 'reviewed', 'shortlisted', 'rejected']);
+    if (!appId || !status || !ALLOWED_STATUSES.has(String(status))) {
+      return c.json({ error: 'Invalid app ID or status' }, 400);
     }
 
     // Fetch existing application document
@@ -812,8 +941,8 @@ candidatePortalRouter.post('/api/candidate/update-app-status', async (c) => {
   }
 })
 
-// AI Matcher API Endpoint
-candidatePortalRouter.post('/api/jobs/match', async (c) => {
+// AI Matcher API Endpoint (Rate Limited)
+candidatePortalRouter.post('/api/jobs/match', rateLimiter(10, 5), async (c) => {
   const env: any = c.env;
   const db = env.DB;
   const { cvText } = await c.req.json();

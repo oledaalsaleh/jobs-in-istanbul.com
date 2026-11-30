@@ -3,7 +3,180 @@ import { z } from 'zod'
 import { getCookie } from 'hono/cookie'
 import { verify } from 'hono/jwt'
 
-const SAFE_TEXT_REGEX = /^(?!.*<\s*script)(?!.*javascript:).*$/is;
+const SAFE_TEXT_REGEX = /^(?!.*<\s*\/?\s*(?:script|iframe|object|embed|svg|math|form|meta|link|base)\b)(?!.*<\s*img\b[^>]*\bon[a-z]+\s*=)(?!.*\bon(?:error|load|click|mouseover|focus|blur|submit|input|change|keydown|keyup)\s*=)(?!.*(?:javascript|vbscript|data\s*:\s*text\/html)\s*:).*$/is;
+
+const INSECURE_PLACEHOLDER_SECRETS = new Set([
+  'change-me-in-production-secure-key',
+  'jobs-istanbul-secret',
+  'secret',
+  'default'
+]);
+
+const DEV_FALLBACK_JWT_SECRET = 'dev-only-local-jwt-secret-not-for-prod';
+
+/**
+ * Escapes untrusted plain text before interpolating into HTML text or attributes.
+ */
+export function escapeHtml(value: unknown): string {
+  const str = String(value ?? '');
+  if (!str) return '';
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+const ALLOWED_RICH_TAGS = new Set([
+  'p', 'br', 'ul', 'ol', 'li', 'strong', 'b', 'em', 'i', 'u', 'h2', 'h3', 'h4', 'blockquote', 'hr'
+]);
+
+/**
+ * Sanitizes rich-text job/company descriptions:
+ * - Removes dangerous active content blocks completely (<script>, <style>, <iframe>, <svg>, <object>, etc.)
+ * - Preserves only safe structural formatting tags with all attributes stripped
+ * - Escapes all other HTML tags/entities so Stored XSS is impossible
+ */
+export function sanitizeRichTextHtml(input: unknown): string {
+  let raw = String(input ?? '');
+  if (!raw) return '';
+
+  // Remove active/embedded content blocks along with their inner payloads
+  raw = raw.replace(/<\s*(script|style|iframe|object|embed|svg|math|form|noscript|template)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
+  raw = raw.replace(/<\s*\/?\s*(script|style|iframe|object|embed|svg|math|form|img|input|button|textarea|select|meta|link|base)\b[^>]*>/gi, '');
+
+  // Tokenize allowed formatting tags (stripping all attributes) while escaping everything else
+  const tokens: string[] = [];
+  const placeholderPrefix = `__SAFE_TAG_${Date.now()}_`;
+  const replaced = raw.replace(/<\s*(\/?)\s*([a-zA-Z0-9]+)(?:\s[^>]*)?\s*(\/?)>/g, (match, closing, tagName) => {
+    const lower = String(tagName).toLowerCase();
+    if (!ALLOWED_RICH_TAGS.has(lower)) {
+      return match; // Leave in place so escapeHtml escapes it into harmless text
+    }
+    const isVoid = lower === 'br' || lower === 'hr';
+    if (closing && isVoid) return '';
+    const cleanTag = closing ? `</${lower}>` : `<${lower}>`;
+    const idx = tokens.push(cleanTag) - 1;
+    return `${placeholderPrefix}${idx}__`;
+  });
+
+  let escaped = escapeHtml(replaced);
+  escaped = escaped.replace(new RegExp(`${placeholderPrefix}(\\d+)__`, 'g'), (_, idxStr) => {
+    return tokens[Number(idxStr)] || '';
+  });
+  return escaped;
+}
+
+/**
+ * Sanitizes href/src URLs so javascript:, vbscript:, and data: XSS vectors are rejected.
+ */
+export function sanitizeExternalUrl(rawUrl: unknown, fallback: string = ''): string {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return fallback;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed;
+  }
+  if (/^(?:https?:|mailto:|tel:)/i.test(trimmed)) {
+    return trimmed;
+  }
+  return fallback;
+}
+
+/**
+ * SSRF protection helper: ensures server-side fetch targets only public HTTP/HTTPS hosts.
+ */
+export function isSafeExternalHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      !host ||
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      /^fc00:/i.test(host) ||
+      /^fe80:/i.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Constant-time string comparison to prevent timing side-channel leaks on secret tokens.
+ */
+export function timingSafeEqualStr(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const enc = new TextEncoder();
+  const bufA = enc.encode(a);
+  const bufB = enc.encode(b);
+  if (bufA.length !== bufB.length) return false;
+  let diff = 0;
+  for (let i = 0; i < bufA.length; i++) {
+    diff |= bufA[i] ^ bufB[i];
+  }
+  return diff === 0;
+}
+
+/**
+ * Resolves the cryptographic JWT signing secret.
+ * Fails closed in production if JWT_SECRET / BETTER_AUTH_SECRET is missing or uses a known placeholder.
+ */
+export function resolveJwtSecret(env: any): string {
+  const isProd = env?.ENVIRONMENT === 'production';
+  const configured = String(env?.JWT_SECRET || env?.BETTER_AUTH_SECRET || '').trim();
+  if (configured) {
+    if (isProd && INSECURE_PLACEHOLDER_SECRETS.has(configured)) {
+      throw new Error('Insecure placeholder JWT_SECRET rejected in production.');
+    }
+    return configured;
+  }
+  if (isProd) {
+    throw new Error('JWT_SECRET must be configured in production environment.');
+  }
+  return DEV_FALLBACK_JWT_SECRET;
+}
+
+/**
+ * Verifies admin API calls against JWT_SECRET or ADMIN_SYNC_SECRET (never GEMINI_API_KEY).
+ */
+export function verifyAdminBearerOrSecret(c: Context, allowQuerySecret: boolean = false): boolean {
+  const env: any = c.env || {};
+  const authHeader = c.req.header('Authorization') || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const headerApiKey = (c.req.header('X-API-Key') || '').trim();
+  const querySecret = allowQuerySecret ? (c.req.query('secret') || '').trim() : '';
+  const candidate = bearerToken || headerApiKey || querySecret;
+  if (!candidate || candidate === 'undefined' || candidate === 'null') return false;
+
+  const validSecrets = [env.JWT_SECRET, env.ADMIN_SYNC_SECRET, env.BETTER_AUTH_SECRET]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v.length >= 8 && !(env.ENVIRONMENT === 'production' && INSECURE_PLACEHOLDER_SECRETS.has(v)));
+
+  return validSecrets.some((sec) => timingSafeEqualStr(candidate, sec));
+}
+
+// Zod Schema for Job Scam / Suspicious Listing Reports
+export const ReportJobSchema = z.object({
+  jobId: z.string().min(1).max(120).regex(/^[a-zA-Z0-9._-]+$/, 'Invalid job identifier').optional().default('unknown'),
+  jobTitle: z.string().max(200).regex(SAFE_TEXT_REGEX, 'Invalid characters in jobTitle').optional().default(''),
+  reason: z.string().min(2).max(100).regex(SAFE_TEXT_REGEX, 'Invalid characters in reason'),
+  details: z.string().max(2000).regex(SAFE_TEXT_REGEX, 'Invalid characters in details').optional().default(''),
+  reporterEmail: z.union([z.string().email().max(160), z.literal('')]).optional().default(''),
+  website_url: z.string().max(200).optional().nullable()
+});
 
 // Zod Schema for Job Submission Validation with Anti-Spam & XSS Guards
 export const JobSubmissionSchema = z.object({
@@ -67,8 +240,8 @@ export async function verifyTurnstileToken(
   if (token === 'local-authorized') {
     const cookieVal = getCookie(c, 'employer_jwt');
     if (cookieVal) {
-      const jwtSecret = env.JWT_SECRET || env.BETTER_AUTH_SECRET || 'change-me-in-production-secure-key';
       try {
+        const jwtSecret = resolveJwtSecret(env);
         await verify(cookieVal, jwtSecret, 'HS256');
         return { ok: true };
       } catch (jwtErr) {

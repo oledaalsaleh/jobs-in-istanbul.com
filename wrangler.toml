@@ -7,6 +7,12 @@ account_id = "622b6eab87c2f1c07ce8e52fad9ab81e"
 # Cloudflare Workers settings
 workers_dev = true
 
+# Static Assets (Zero Worker JS bundle bloat — served via env.ASSETS)
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
 # D1 Database
 [[d1_databases]]
 binding = "DB"
@@ -57,6 +63,11 @@ id = "523b280a22c341aaa83355381c4a2f30"
 [[env.production.r2_buckets]]
 binding = "MEDIA_BUCKET"
 bucket_name = "jobs-media"
+
+[env.production.assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
 
 [env.production.ai]
 binding = "AI"

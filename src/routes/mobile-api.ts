@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { safeQuery } from '../utils/db-helper';
+import { verifyAdminBearerOrSecret } from '../middleware/security';
 import { sendFcmNotification } from '../services/fcm';
 import { runGoldScraper } from '../services/gold-scraper';
 import { getCachedOrFallbackPharmacies } from '../services/pharmacy-scraper';
@@ -705,12 +706,9 @@ async function handleFeed(c: Context) {
 // ----------------------------------------------------
 async function handleBroadcast(c: Context) {
   const envAny = c.env as any;
-  const authHeader = c.req.header('Authorization') || '';
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
 
-  // Basic security: require matching JWT_SECRET or BETTER_AUTH_SECRET
-  const validSecret = envAny?.JWT_SECRET || envAny?.BETTER_AUTH_SECRET || 'jobs-istanbul-secret';
-  if (!token || token !== validSecret) {
+  // Require cryptographically valid JWT_SECRET / ADMIN_SYNC_SECRET / BETTER_AUTH_SECRET (never hardcoded fallback)
+  if (!verifyAdminBearerOrSecret(c)) {
     return c.json({ error: 'Unauthorized: Invalid secret key' }, 401);
   }
 

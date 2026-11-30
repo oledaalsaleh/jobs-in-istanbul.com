@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { ICON_192_BASE64, LOGO_BASE64 } from '../utils/logo-base64'
+import { serveStaticOrR2Asset } from '../utils/static-assets'
 import { ISTANBUL_DISTRICTS } from './public'
 import { safeQuery } from '../utils/db-helper'
 import { seededArticles, getArticleAvailableLocales, EXCLUDED_SITEMAP_BLOG_SLUGS } from './career-blog'
@@ -844,42 +844,14 @@ self.addEventListener('fetch', (event) => {
   });
 })
 
-// PWA Icons handler with R2 primary delivery, lazy buffer memoization & automatic R2 backfill
-let memoIcon192Buf: Buffer | null = null;
-let memoIcon512Buf: Buffer | null = null;
-
+// PWA Icons handler served via Cloudflare Static Assets (zero bundle bloat) with R2 fallback
 const serveIcon = async (c: any) => {
   const is512 = c.req.path.includes('512');
-  const r2Key = is512 ? 'public/images/logo.png' : 'public/images/icon-192.png';
-  const bucket = c.env?.MEDIA_BUCKET;
-
-  if (bucket) {
-    try {
-      const obj = await bucket.get(r2Key);
-      if (obj && obj.body) {
-        return c.body(obj.body, 200, {
-          'Content-Type': 'image/png',
-          'Cache-Control': 'public, max-age=31536000, immutable'
-        });
-      }
-    } catch (e) {}
-  }
-
-  const logoBuffer = is512
-    ? (memoIcon512Buf || (memoIcon512Buf = Buffer.from(LOGO_BASE64, 'base64')))
-    : (memoIcon192Buf || (memoIcon192Buf = Buffer.from(ICON_192_BASE64, 'base64')));
-
-  if (bucket) {
-    try {
-      c.executionCtx?.waitUntil?.(
-        bucket.put(r2Key, logoBuffer, { httpMetadata: { contentType: 'image/png' } }).catch(() => {})
-      );
-    } catch (e) {}
-  }
-
-  return c.body(logoBuffer, 200, {
-    'Content-Type': 'image/png',
-    'Cache-Control': 'public, max-age=31536000, immutable'
+  return serveStaticOrR2Asset(c, {
+    assetPath: is512 ? '/images/logo.png' : '/icon-192.png',
+    r2Key: is512 ? 'public/images/logo.png' : 'public/images/icon-192.png',
+    contentType: 'image/png',
+    cacheControl: 'public, max-age=31536000, immutable'
   });
 };
 

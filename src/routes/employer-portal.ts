@@ -1,13 +1,25 @@
-import { Hono } from 'hono'
+import { Hono, Context } from 'hono'
 import { sign, verify } from 'hono/jwt'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { renderLayout } from './public'
-import { rateLimiter, verifyTurnstileToken } from '../middleware/security'
+import { rateLimiter, verifyTurnstileToken, resolveJwtSecret, escapeHtml } from '../middleware/security'
 import { runWorkersAiChat } from '../utils/workers-ai'
+import { buildPortalOrigin, authenticateOrRegisterPortalAccount, sendMagicLinkEmail } from '../services/portal-auth'
 
 export const employerPortalRouter = new Hono()
 
 const COOKIE_NAME = 'employer_jwt';
+
+async function getAuthenticatedEmployerEmail(c: Context): Promise<string | null> {
+  const cookieVal = getCookie(c, COOKIE_NAME);
+  if (!cookieVal) return null;
+  try {
+    const payload = await verify(cookieVal, resolveJwtSecret(c.env), 'HS256');
+    return payload?.email ? String(payload.email).toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
 
 // Employer Login Page
 employerPortalRouter.get('/:locale/employer/login', (c) => {
@@ -77,28 +89,45 @@ employerPortalRouter.get('/:locale/employer/login', (c) => {
     }
   }[locale];
 
+  const pwdLabels: Record<string, { pwdLabel: string; pwdPlh: string; pwdBtn: string; orMagic: string }> = {
+    ar: { pwdLabel: 'كلمة المرور (٨ أحرف على الأقل - يُنشأ الحساب تلقائياً لأول مرة)', pwdPlh: '••••••••', pwdBtn: 'دخول / إنشاء حساب فوري 🔐', orMagic: 'أو اطلب رابط دخول عبر البريد' },
+    en: { pwdLabel: 'Password (min 8 chars — auto-creates account on first sign-in)', pwdPlh: '••••••••', pwdBtn: 'Sign In / Create Account 🔐', orMagic: 'Or send Magic Link via Email' },
+    tr: { pwdLabel: 'Şifre (en az 8 karakter — ilk girişte hesap otomatik oluşturulur)', pwdPlh: '••••••••', pwdBtn: 'Giriş Yap / Hesap Oluştur 🔐', orMagic: 'Veya E-posta ile Sihirli Bağlantı Gönder' },
+    ru: { pwdLabel: 'Пароль (мин. 8 символов — аккаунт создается при первом входе)', pwdPlh: '••••••••', pwdBtn: 'Войти / Создать аккаунт 🔐', orMagic: 'Или отправить ссылку на почту' },
+    fa: { pwdLabel: 'رمز عبور (حداقل ۸ کاراکتر - ساخت خودکار حساب در اولین ورود)', pwdPlh: '••••••••', pwdBtn: 'ورود / ثبت‌نام فوری 🔐', orMagic: 'یا ارسال لینک جادویی به ایمیل' },
+    ur: { pwdLabel: 'پاس ورڈ (کم از کم 8 حروف — پہلی بار خودکار اکاؤنٹ بن جائے گا)', pwdPlh: '••••••••', pwdBtn: 'لاگ ان / اکاؤنٹ بنائیں 🔐', orMagic: 'یا ای میل پر میجک لنک بھیجیں' }
+  };
+  const p = pwdLabels[locale] || pwdLabels.en;
   const siteKey = (c.env as any)?.TURNSTILE_SITE_KEY || '1x00000000000000000000AA';
   const html = `
     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
-    <div class="container" style="max-width: 500px; padding: 80px 20px;">
+    <div class="container" style="max-width: 520px; padding: 80px 20px;">
       <div class="glass-card" style="padding: 40px; border-radius: var(--radius-lg); text-align: center;">
         <i class="fa-solid fa-user-tie" style="font-size: 3rem; color: var(--primary); margin-bottom: 20px; filter: drop-shadow(0 4px 10px var(--primary-glow));"></i>
         <h1 style="font-size: 1.8rem; font-weight: 800; color: var(--text-dark); margin-bottom: 8px;">${t.title}</h1>
-        <p style="color: var(--text-muted); font-size: 0.95rem; margin-bottom: 30px;">${t.subtitle}</p>
+        <p style="color: var(--text-muted); font-size: 0.95rem; margin-bottom: 28px;">${t.subtitle}</p>
 
         <form id="magic-login-form">
           <input type="hidden" name="locale" value="${locale}">
-          <div style="margin-bottom: 24px; text-align: left;">
+          <div style="margin-bottom: 18px; text-align: start;">
             <label style="display: block; font-weight: 700; color: var(--text-dark); margin-bottom: 8px;">${t.emailLabel}</label>
             <input type="email" id="login-email" name="email" required placeholder="${t.emailPlh}" style="width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-site); color: var(--text-dark); outline: none;">
+          </div>
+
+          <div style="margin-bottom: 20px; text-align: start;">
+            <label style="display: block; font-weight: 700; color: var(--text-dark); margin-bottom: 8px; font-size: 0.88rem;">${p.pwdLabel}</label>
+            <input type="password" id="login-password" name="password" minlength="8" maxlength="128" placeholder="${p.pwdPlh}" style="width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-site); color: var(--text-dark); outline: none;">
           </div>
 
           <div style="margin-bottom: 20px; display: flex; justify-content: center;">
             <div id="employer-login-turnstile" class="cf-turnstile" data-sitekey="${siteKey}" data-action="employer-login" data-theme="light"></div>
           </div>
 
-          <button type="submit" id="loginBtn" class="btn-sidebar-apply" style="border: none;">${t.submitBtn}</button>
+          <button type="button" id="pwdLoginBtn" class="btn-sidebar-apply" style="border: none; margin-bottom: 10px;">${p.pwdBtn}</button>
+          <button type="submit" id="loginBtn" class="btn-apply-now" style="width: 100%; justify-content: center;">${p.orMagic}</button>
         </form>
+
+        <div id="login-error" style="display: none; background: #fef2f2; border: 1px solid #fecaca; padding: 14px; border-radius: var(--radius-md); color: #991b1b; font-weight: 600; margin-top: 16px; font-size: 0.9rem;"></div>
 
         <div id="login-success" style="display: none; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 16px; border-radius: var(--radius-md); color: #166534; font-weight: 600; margin-top: 20px; font-size: 0.95rem;">
           ${t.successMsg}
@@ -112,7 +141,48 @@ employerPortalRouter.get('/:locale/employer/login', (c) => {
     </div>
 
     <script>
-      document.getElementById('magic-login-form').addEventListener('submit', async function(e) {
+      const empForm = document.getElementById('magic-login-form');
+      const errBox = document.getElementById('login-error');
+      const showEmpErr = (msg) => { errBox.textContent = msg; errBox.style.display = 'block'; };
+
+      document.getElementById('pwdLoginBtn').addEventListener('click', async function() {
+        const email = document.getElementById('login-email').value.trim();
+        const password = document.getElementById('login-password').value;
+        const btn = document.getElementById('pwdLoginBtn');
+        errBox.style.display = 'none';
+        if (!email || !password || password.length < 8) {
+          return showEmpErr('${locale === 'ar' ? 'يرجى إدخال البريد الإلكتروني وكلمة مرور من 8 أحرف على الأقل.' : 'Please enter a valid email and a password of at least 8 characters.'}');
+        }
+        const formData = new FormData(empForm);
+        btn.disabled = true;
+        btn.innerText = "${t.loading}";
+        try {
+          const res = await fetch('/api/employer/auth-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email,
+              password,
+              locale: empForm.locale.value,
+              'cf-turnstile-response': formData.get('cf-turnstile-response') || ''
+            })
+          });
+          const data = await res.json();
+          if (res.ok && data.redirectUrl) {
+            window.location.href = data.redirectUrl;
+            return;
+          }
+          showEmpErr(data.error || 'Authentication failed.');
+        } catch (err) {
+          showEmpErr('Network error. Please try again.');
+        } finally {
+          if (window.turnstile) window.turnstile.reset('#employer-login-turnstile');
+          btn.innerText = "${p.pwdBtn}";
+          btn.disabled = false;
+        }
+      });
+
+      empForm.addEventListener('submit', async function(e) {
         e.preventDefault();
         const form = e.target;
         const formData = new FormData(form);
@@ -123,6 +193,7 @@ employerPortalRouter.get('/:locale/employer/login', (c) => {
         
         btn.innerText = "${t.loading}";
         btn.disabled = true;
+        errBox.style.display = 'none';
         successDiv.style.display = 'none';
         devDiv.style.display = 'none';
 
@@ -139,6 +210,7 @@ employerPortalRouter.get('/:locale/employer/login', (c) => {
 
           const data = await res.json();
           if (res.ok) {
+            successDiv.textContent = data.message || "${t.successMsg}";
             successDiv.style.display = 'block';
             if (data.devLink) {
               devLink.href = data.devLink;
@@ -146,15 +218,15 @@ employerPortalRouter.get('/:locale/employer/login', (c) => {
               devDiv.style.display = 'block';
             }
           } else {
-            alert(data.error || 'Request failed. Please try again.');
+            showEmpErr(data.error || 'Request failed. Please try again.');
           }
         } catch(err) {
-          alert('Network error. Please try again.');
+          showEmpErr('Network error. Please try again.');
         } finally {
           if (window.turnstile) {
             window.turnstile.reset('#employer-login-turnstile');
           }
-          btn.innerText = "${t.submitBtn}";
+          btn.innerText = "${p.orMagic}";
           btn.disabled = false;
         }
       });
@@ -164,40 +236,102 @@ employerPortalRouter.get('/:locale/employer/login', (c) => {
   return c.html(renderLayout(c, t.title, html, locale));
 })
 
-// Magic Link Request Endpoint
-employerPortalRouter.post('/api/employer/request-magic', rateLimiter(3, 10), async (c) => {
+// Native Password Sign-In / Auto-Registration Endpoint (PBKDF2-SHA256 on D1)
+employerPortalRouter.post('/api/employer/auth-password', rateLimiter(5, 10), async (c) => {
   const env: any = c.env;
-  const body = await c.req.json();
-  const { email, locale } = body;
+  let body: any = {};
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON payload' }, 400);
+  }
+  const { email, password, locale } = body;
+  const safeLocale = ['ar', 'en', 'tr', 'ru', 'fa', 'ur'].includes(locale) ? locale : 'ar';
 
   const tsCheck = await verifyTurnstileToken(c, body['cf-turnstile-response'], 'employer-login');
   if (!tsCheck.ok) {
     return c.json({ error: tsCheck.error || 'Captcha verification failed.', details: tsCheck.details }, tsCheck.status || 403);
   }
 
-  if (!email) {
-    return c.json({ error: 'Email is required' }, 400);
+  try {
+    const authRes = await authenticateOrRegisterPortalAccount(env.DB, 'employer', email, String(password || ''));
+    if (!authRes.ok) {
+      return c.json({ error: authRes.error || 'Authentication failed.' }, 401);
+    }
+
+    const jwtSecret = resolveJwtSecret(env);
+    const cookieToken = await sign({
+      email: String(email).trim().toLowerCase(),
+      exp: Math.floor(Date.now() / 1000) + (7 * 24 * 60 * 60)
+    }, jwtSecret, 'HS256');
+
+    setCookie(c, COOKIE_NAME, cookieToken, {
+      path: '/',
+      secure: env.ENVIRONMENT === 'production',
+      httpOnly: true,
+      maxAge: 7 * 24 * 60 * 60,
+      sameSite: 'Lax'
+    });
+
+    return c.json({
+      success: true,
+      created: authRes.created,
+      redirectUrl: `/${safeLocale}/employer/dashboard`
+    });
+  } catch (err: any) {
+    return c.json({ error: 'Authentication error: ' + err.message }, 500);
+  }
+})
+
+// Magic Link Request Endpoint (HTTPS + Transactional Email Delivery)
+employerPortalRouter.post('/api/employer/request-magic', rateLimiter(3, 10), async (c) => {
+  const env: any = c.env;
+  const body = await c.req.json();
+  const { email, locale } = body;
+  const safeLocale = ['ar', 'en', 'tr', 'ru', 'fa', 'ur'].includes(locale) ? locale : 'ar';
+
+  const tsCheck = await verifyTurnstileToken(c, body['cf-turnstile-response'], 'employer-login');
+  if (!tsCheck.ok) {
+    return c.json({ error: tsCheck.error || 'Captcha verification failed.', details: tsCheck.details }, tsCheck.status || 403);
+  }
+
+  if (!email || !String(email).includes('@')) {
+    return c.json({ error: 'Valid email is required' }, 400);
   }
 
   try {
-    const jwtSecret = env.JWT_SECRET || 'change-me-in-production-secure-key';
+    const jwtSecret = resolveJwtSecret(env);
     const expiration = Math.floor(Date.now() / 1000) + (15 * 60); // 15 mins
+    const cleanEmail = String(email).trim().toLowerCase();
     
     // Sign magic token
     const token = await sign({
-      email: email.toLowerCase(),
+      email: cleanEmail,
       exp: expiration,
       action: 'magic-login'
-    }, jwtSecret);
+    }, jwtSecret, 'HS256');
 
-    const magicUrl = `http://${c.req.header('host') || 'localhost:8787'}/employer/verify?token=${token}&locale=${locale}`;
-    
-    console.log(`[MAGIC LINK EMAIL SUL] Magic login link for ${email}: ${magicUrl}`);
-
+    const origin = buildPortalOrigin(c, env);
+    const magicUrl = `${origin}/employer/verify?token=${encodeURIComponent(token)}&locale=${safeLocale}`;
     const isDev = env.ENVIRONMENT === 'development' || !env.ENVIRONMENT;
-    
+    const mailResult = await sendMagicLinkEmail(env, {
+      to: cleanEmail,
+      magicUrl,
+      locale: safeLocale,
+      role: 'employer'
+    });
+
+    if (!mailResult.delivered && !isDev) {
+      return c.json({
+         error: safeLocale === 'ar'
+          ? 'خدمة الروابط البريدية قيد الصيانة؛ يرجى إدخال كلمة مرور أعلاه والنقر على "دخول / إنشاء حساب فوري 🔐".'
+          : 'Email magic links are temporarily unavailable; please enter a password above and click "Sign In / Create Account 🔐".'
+      }, 503);
+    }
+
     return c.json({
       success: true,
+      delivered: mailResult.delivered,
       devLink: isDev ? magicUrl : null
     });
 
@@ -210,14 +344,15 @@ employerPortalRouter.post('/api/employer/request-magic', rateLimiter(3, 10), asy
 employerPortalRouter.get('/employer/verify', async (c) => {
   const env: any = c.env;
   const token = c.req.query('token');
-  const locale = (c.req.query('locale') || 'ar') as 'ar' | 'en' | 'tr' | 'ru' | 'fa' | 'ur';
+  const rawLocale = c.req.query('locale') || 'ar';
+  const locale = (['ar', 'en', 'tr', 'ru', 'fa', 'ur'].includes(rawLocale) ? rawLocale : 'ar') as 'ar' | 'en' | 'tr' | 'ru' | 'fa' | 'ur';
 
   if (!token) {
     return c.text('Verification token is missing.', 400);
   }
 
   try {
-    const jwtSecret = env.JWT_SECRET || 'change-me-in-production-secure-key';
+    const jwtSecret = resolveJwtSecret(env);
     const payload = await verify(token, jwtSecret, 'HS256');
 
     if (payload.action !== 'magic-login') {
@@ -396,37 +531,69 @@ employerPortalRouter.get('/:locale/employer/pricing', (c) => {
       </div>
     </div>
 
-    <!-- Stripe Checkout Modal Mockup -->
+    <!-- Enterprise Plan Activation / Direct Sales Inquiry Modal -->
     <div id="checkout-modal" class="apply-modal">
-      <div class="apply-modal-content" style="max-width: 450px;">
+      <div class="apply-modal-content" style="max-width: 480px;">
         <span class="modal-close" onclick="closeCheckout()">&times;</span>
-        <h2 style="font-size: 1.5rem; font-weight: 800; color: var(--text-dark); margin-bottom: 12px; text-align: center;">${t.sandboxTitle}</h2>
-        <p style="color: var(--text-muted); text-align: center; font-size: 0.9rem; margin-bottom: 20px;">${t.sandboxDesc}</p>
+        <h2 style="font-size: 1.45rem; font-weight: 800; color: var(--text-dark); margin-bottom: 10px; text-align: center;">
+          ${locale === 'ar' ? 'تفعيل باقة الشركات والتوظيف' : (locale === 'tr' ? 'Kurumsal Paket Aktivasyonu' : 'Activate Employer Plan')}
+        </h2>
+        <p style="color: var(--text-muted); text-align: center; font-size: 0.9rem; margin-bottom: 18px;">
+          ${locale === 'ar' ? 'أدخل بيانات شركتك وسيتواصل معك فريق حسابات الشركات فوراً لتفعيل الباقة وإصدار الفاتورة الرسمية.' : 'Submit your company details and our B2B team will activate your enterprise features promptly.'}
+        </p>
         
-        <div style="background: var(--bg-site); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; margin-bottom: 20px;">
-          <div style="font-weight: 700; margin-bottom: 6px;">${locale === 'ar' ? 'الباقة المختارة:' : 'Selected Plan:'} <span id="checkout-plan-name" style="color:var(--primary);"></span></div>
-          <div style="font-size: 0.85rem; color:var(--text-muted);">Card Number: 4242 •••• •••• 4242 (Sandbox)</div>
-        </div>
-
-        <button onclick="confirmCheckout()" class="btn-sidebar-apply" style="margin-top: 0; width: 100%;">
-          ${locale === 'ar' ? 'تأكيد ودفع الرسوم' : 'Confirm & Process Payment'}
-        </button>
+        <form id="plan-inquiry-form">
+          <div style="background: var(--bg-site); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 16px; margin-bottom: 16px;">
+            <div style="font-weight: 700;">${locale === 'ar' ? 'الباقة المختارة:' : 'Selected Plan:'} <span id="checkout-plan-name" style="color:var(--primary);"></span></div>
+          </div>
+          <div style="margin-bottom: 12px; text-align: start;">
+            <input type="text" name="name" required placeholder="${locale === 'ar' ? 'اسم الشركة / المسؤول' : 'Company / Contact Name'}" class="form-input" style="width:100%;">
+          </div>
+          <div style="margin-bottom: 16px; text-align: start;">
+            <input type="email" name="email" required placeholder="hr@company.com" class="form-input" style="width:100%;">
+          </div>
+          <button type="submit" id="planSubmitBtn" class="btn-sidebar-apply" style="margin-top: 0; width: 100%; border: none;">
+            ${locale === 'ar' ? 'إرسال طلب التفعيل 🚀' : 'Request Plan Activation 🚀'}
+          </button>
+        </form>
       </div>
     </div>
 
     <script>
       function triggerCheckout(plan) {
+        if (plan.includes('Free') || plan.includes('المجانية') || plan.includes('Ücretsiz') || plan.includes('رایگان') || plan.includes('مفت') || plan.includes('Бесплат')) {
+          window.location.href = '/${locale}/employer/dashboard';
+          return;
+        }
         document.getElementById('checkout-plan-name').textContent = plan;
         document.getElementById('checkout-modal').style.display = 'flex';
       }
       function closeCheckout() {
         document.getElementById('checkout-modal').style.display = 'none';
       }
-      function confirmCheckout() {
-        alert("${t.sandboxSuccess}");
+      document.getElementById('plan-inquiry-form').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const f = e.target;
+        const plan = document.getElementById('checkout-plan-name').textContent;
+        const btn = document.getElementById('planSubmitBtn');
+        btn.disabled = true;
+        try {
+          await fetch('/contact-api', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: f.name.value,
+              email: f.email.value,
+              subject: 'Employer Plan Upgrade: ' + plan,
+              message: 'Company requested activation for plan: ' + plan,
+              locale: '${locale}'
+            })
+          });
+        } catch (err) {}
+        alert("${locale === 'ar' ? 'تم استلام طلب ترقية الباقة بنجاح! سيتواصل معك فريق الشركات قريباً.' : 'Upgrade inquiry received! Our enterprise team will reach out shortly.'}");
         closeCheckout();
         window.location.href = '/${locale}/employer/dashboard';
-      }
+      });
     </script>
   `;
 
@@ -440,19 +607,11 @@ employerPortalRouter.get('/:locale/employer/dashboard', async (c) => {
   const locale = c.req.param('locale') as 'ar' | 'en' | 'tr' | 'ru' | 'fa' | 'ur';
   if (locale !== 'ar' && locale !== 'en' && locale !== 'tr' && locale !== 'ru' && locale !== 'fa' && locale !== 'ur') return c.redirect('/ar/employer/dashboard');;
 
-  const cookieVal = getCookie(c, COOKIE_NAME);
-  if (!cookieVal) {
+  const employerEmail = await getAuthenticatedEmployerEmail(c);
+  if (!employerEmail) {
     return c.redirect(`/${locale}/employer/login`);
   }
-
-  let employerEmail = '';
-  try {
-    const jwtSecret = env.JWT_SECRET || 'change-me-in-production-secure-key';
-    const payload = await verify(cookieVal, jwtSecret, 'HS256');
-    employerEmail = payload.email as string;
-  } catch (err) {
-    return c.redirect(`/${locale}/employer/login`);
-  }
+  const safeEmployerEmail = escapeHtml(employerEmail);
 
   const t = {
     ar: {
@@ -698,14 +857,16 @@ employerPortalRouter.get('/:locale/employer/dashboard', async (c) => {
 
     // Render Jobs List
     const jobsHtml = jobs.length > 0 ? jobs.map((job: any) => {
-      const title = locale === 'ar' ? (job.title_ar || job.title_en) : (locale === 'tr' ? (job.title_tr || job.title_en) : job.title_en);
+      const title = escapeHtml(locale === 'ar' ? (job.title_ar || job.title_en) : (locale === 'tr' ? (job.title_tr || job.title_en) : job.title_en));
+      const safeSlug = encodeURIComponent(String(job.slug || ''));
+      const safeStatus = escapeHtml(job.status || 'draft');
       return `
         <div style="background: var(--bg-site); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 16px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;">
           <div>
-            <a href="/${locale}/jobs/${job.slug}" target="_blank" style="font-weight: 700; color: var(--text-dark);">${title}</a>
+            <a href="/${locale}/jobs/${safeSlug}" target="_blank" style="font-weight: 700; color: var(--text-dark);">${title}</a>
             <span style="font-size: 0.8rem; color: var(--text-muted); display:block;">${new Date(job.publishedAt).toLocaleDateString()}</span>
           </div>
-          <span class="tag" style="background: ${job.status === 'published' ? '#f0fdf4; color: #166534;' : '#f3f4f6; color: #374151;'}">${job.status}</span>
+          <span class="tag" style="background: ${job.status === 'published' ? '#f0fdf4; color: #166534;' : '#f3f4f6; color: #374151;'}">${safeStatus}</span>
         </div>
       `;
     }).join('') : `<p style="color: var(--text-muted);">${t.noJobs}</p>`;
@@ -726,12 +887,16 @@ employerPortalRouter.get('/:locale/employer/dashboard', async (c) => {
           <tbody>
             ${applications.map((app: any) => {
               const job = jobs.find((j: any) => j.id === app.jobId);
-              const jobTitle = job ? (locale === 'ar' ? (job.title_ar || job.title_en) : (locale === 'tr' ? (job.title_tr || job.title_en) : job.title_en)) : 'Unspecified';
-              const quizScore = app.quizScore ? app.quizScore : '--';
+              const jobTitle = escapeHtml(job ? (locale === 'ar' ? (job.title_ar || job.title_en) : (locale === 'tr' ? (job.title_tr || job.title_en) : job.title_en)) : 'Unspecified');
+              const quizScore = escapeHtml(app.quizScore ? app.quizScore : '--');
               const statusSel = (st: string) => app.status === st ? 'selected' : '';
+              const safeAppId = escapeHtml(String(app.id || '').replace(/[^a-zA-Z0-9._-]/g, ''));
+              const safeCandName = escapeHtml(app.candidateName || '');
+              const safeCandEmail = escapeHtml(app.candidateEmail || '');
+              const encVideoUrl = encodeURIComponent(String(app.videoPitchUrl || ''));
               
               const videoAction = app.videoPitchUrl ? `
-                <button onclick="playCandidateVideo('${app.videoPitchUrl}')" class="btn-apply-now" style="font-size: 0.8rem; padding: 4px 8px; background:#f0f7ff; border-color:#93c5fd; color:#1d4ed8;">
+                <button onclick="playCandidateVideo(decodeURIComponent('${encVideoUrl}'))" class="btn-apply-now" style="font-size: 0.8rem; padding: 4px 8px; background:#f0f7ff; border-color:#93c5fd; color:#1d4ed8;">
                   <i class="fa-solid fa-video"></i> ${t.playVideo}
                 </button>
               ` : '';
@@ -739,13 +904,13 @@ employerPortalRouter.get('/:locale/employer/dashboard', async (c) => {
               return `
                 <tr style="border-bottom: 1px solid var(--border);">
                   <td style="padding: 10px;">
-                    <div style="font-weight: 700; color: var(--text-dark);">${app.candidateName}</div>
-                    <div style="font-size: 0.8rem; color: var(--text-muted);">${app.candidateEmail}</div>
+                    <div style="font-weight: 700; color: var(--text-dark);">${safeCandName}</div>
+                    <div style="font-size: 0.8rem; color: var(--text-muted);">${safeCandEmail}</div>
                   </td>
                   <td style="padding: 10px; font-weight: 500;">${jobTitle}</td>
                   <td style="padding: 10px; text-align: center; font-weight: 700; color: var(--primary);">${quizScore}</td>
                   <td style="padding: 10px;">
-                    <select onchange="updateAppStatus('${app.id}', this.value)" style="padding: 4px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); font-size: 0.85rem; font-weight:600;">
+                    <select onchange="updateAppStatus('${safeAppId}', this.value)" style="padding: 4px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); font-size: 0.85rem; font-weight:600;">
                       <option value="applied" ${statusSel('applied')}>Applied</option>
                       <option value="reviewed" ${statusSel('reviewed')}>Reviewed</option>
                       <option value="shortlisted" ${statusSel('shortlisted')}>Shortlisted</option>
@@ -753,8 +918,8 @@ employerPortalRouter.get('/:locale/employer/dashboard', async (c) => {
                     </select>
                   </td>
                   <td style="padding: 10px; text-align: center; display: flex; gap: 6px; justify-content: center; align-items: center;">
-                    <button onclick="alert(\`Cover Letter:\\n\\n\${decodeURIComponent('${encodeURIComponent(app.coverLetter)}')}\`)" class="btn-apply-now" style="font-size: 0.8rem; padding: 4px 8px;"><i class="fa-regular fa-message"></i></button>
-                    <a href="/api/resumes/download?key=${encodeURIComponent(app.resumeUrl)}&name=${encodeURIComponent(app.candidateName + '_CV.pdf')}" target="_blank" class="btn-sidebar-apply" style="font-size: 0.8rem; padding: 4px 8px; margin-top: 0; width: auto;"><i class="fa-solid fa-download"></i></a>
+                    <button onclick="alert('Cover Letter:\\n\\n' + decodeURIComponent('${encodeURIComponent(String(app.coverLetter || '')).replace(/'/g, '%27')}'))" class="btn-apply-now" style="font-size: 0.8rem; padding: 4px 8px;"><i class="fa-regular fa-message"></i></button>
+                    <a href="/api/resumes/download?key=${encodeURIComponent(String(app.resumeUrl || ''))}&name=${encodeURIComponent(String(app.candidateName || 'Candidate') + '_CV.pdf')}" target="_blank" class="btn-sidebar-apply" style="font-size: 0.8rem; padding: 4px 8px; margin-top: 0; width: auto;"><i class="fa-solid fa-download"></i></a>
                     ${videoAction}
                   </td>
                 </tr>
@@ -771,7 +936,7 @@ employerPortalRouter.get('/:locale/employer/dashboard', async (c) => {
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 40px; flex-wrap: wrap; gap: 20px;">
           <div>
             <h1 style="font-size: 2.25rem; font-weight: 800; color: var(--text-dark);">${t.title}</h1>
-            <p style="color: var(--text-muted); font-weight: 600;">${t.welcome}</p>
+            <p style="color: var(--text-muted); font-weight: 600;">${escapeHtml(t.welcome)}</p>
           </div>
           <div style="display: flex; gap: 12px; align-items: center;">
             <a href="/${locale}/employer/pricing" class="lang-switch" style="border: 1px solid var(--accent); color: var(--accent); background: transparent;">${t.pricingLink}</a>
@@ -786,7 +951,7 @@ employerPortalRouter.get('/:locale/employer/dashboard', async (c) => {
             <h3 style="font-size: 1.25rem; font-weight: 800; color: var(--text-dark); margin-bottom: 20px; border-bottom: 1px solid var(--border); padding-bottom: 10px;"><i class="fa-solid fa-plus" style="color: var(--primary);"></i> ${t.postJobSec}</h3>
             
             <form id="post-job-form">
-              <input type="hidden" name="applyEmail" value="${employerEmail}">
+              <input type="hidden" name="applyEmail" value="${safeEmployerEmail}">
               
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px;">
                 <div>
@@ -1062,8 +1227,11 @@ employerPortalRouter.get('/:locale/employer/dashboard', async (c) => {
   }
 })
 
-// AI Job Description Generator API using Workers AI
+// AI Job Description Generator API using Workers AI (Requires Employer Session)
 employerPortalRouter.post('/api/employer/generate-desc', rateLimiter(5, 10), async (c) => {
+  if (!(await getAuthenticatedEmployerEmail(c))) {
+    return c.json({ error: 'Unauthorized' }, 401);
+  }
   const env: any = c.env;
   if (!env.AI) {
     return c.json({ error: 'AI binding is not configured in this environment.' }, 500);
@@ -1091,8 +1259,11 @@ employerPortalRouter.post('/api/employer/generate-desc', rateLimiter(5, 10), asy
   }
 })
 
-// AI Screening Quiz Generator API using Workers AI
+// AI Screening Quiz Generator API using Workers AI (Requires Employer Session)
 employerPortalRouter.post('/api/employer/generate-quiz', rateLimiter(5, 10), async (c) => {
+  if (!(await getAuthenticatedEmployerEmail(c))) {
+    return c.json({ error: 'Unauthorized' }, 401);
+  }
   const env: any = c.env;
   if (!env.AI) {
     return c.json({ error: 'AI binding is not configured in this environment.' }, 500);
@@ -1168,13 +1339,18 @@ employerPortalRouter.post('/api/employer/generate-quiz', rateLimiter(5, 10), asy
   }
 })
 
-// Video Pitch Streaming Proxy from R2
+// Video Pitch Streaming Proxy from R2 (Authenticated Employer Only + Strict Prefix Guard)
 employerPortalRouter.get('/api/videos/stream', async (c) => {
-  const env: any = c.env;
-  const key = c.req.query('key');
+  const employerEmail = await getAuthenticatedEmployerEmail(c);
+  if (!employerEmail) {
+    return c.text('Unauthorized', 401);
+  }
 
-  if (!key) {
-    return c.text('Missing key parameter', 400);
+  const env: any = c.env;
+  const key = String(c.req.query('key') || '').trim();
+
+  if (!key || !key.startsWith('videos/') || key.includes('..')) {
+    return c.text('Invalid or missing video key', 400);
   }
 
   try {
@@ -1192,6 +1368,7 @@ employerPortalRouter.get('/api/videos/stream', async (c) => {
     object.writeHttpMetadata(headers);
     headers.set('etag', object.httpEtag);
     headers.set('Content-Type', 'video/mp4');
+    headers.set('Cache-Control', 'private, no-store');
 
     return c.body(object.body, 200, Object.fromEntries(headers.entries()));
 
@@ -1200,23 +1377,21 @@ employerPortalRouter.get('/api/videos/stream', async (c) => {
   }
 })
 
-// Update Application Status Endpoint
+// Update Application Status Endpoint (With Ownership Verification against IDOR)
 employerPortalRouter.post('/api/employer/update-status', async (c) => {
   const env: any = c.env;
   const db = env.DB;
 
-  const cookieVal = getCookie(c, COOKIE_NAME);
-  if (!cookieVal) {
+  const employerEmail = await getAuthenticatedEmployerEmail(c);
+  if (!employerEmail) {
     return c.json({ error: 'Unauthorized' }, 401);
   }
 
   try {
-    const jwtSecret = env.JWT_SECRET || 'change-me-in-production-secure-key';
-    await verify(cookieVal, jwtSecret, 'HS256');
-
     const { appId, status } = await c.req.json();
-    if (!appId || !status) {
-      return c.json({ error: 'Missing app ID or status' }, 400);
+    const ALLOWED_STATUSES = new Set(['applied', 'reviewed', 'shortlisted', 'rejected']);
+    if (!appId || !status || !ALLOWED_STATUSES.has(String(status))) {
+      return c.json({ error: 'Invalid app ID or status' }, 400);
     }
 
     // Fetch existing application document
@@ -1229,6 +1404,22 @@ employerPortalRouter.post('/api/employer/update-status', async (c) => {
     }
 
     const appData = JSON.parse(appRow.data);
+
+    // Verify that the authenticated employer owns the job associated with this application
+    if (appData.jobId) {
+      const jobRow = await db.prepare(
+        `SELECT data FROM documents WHERE id = ? AND type_id = 'jobs'`
+      ).bind(appData.jobId).first();
+      if (jobRow) {
+        const jobData = JSON.parse(jobRow.data);
+        const ownerApply = String(jobData.applyEmail || '').toLowerCase();
+        const ownerGuest = String(jobData.guestEmail || '').toLowerCase();
+        if (employerEmail !== ownerApply && employerEmail !== ownerGuest) {
+          return c.json({ error: 'Forbidden: You do not own this job listing.' }, 403);
+        }
+      }
+    }
+
     appData.status = status;
 
     await db.prepare(
@@ -1242,14 +1433,19 @@ employerPortalRouter.post('/api/employer/update-status', async (c) => {
   }
 })
 
-// CV Resume File Download Proxy from R2
+// CV Resume File Download Proxy from R2 (Authenticated Employer Only + Strict Prefix Guard)
 employerPortalRouter.get('/api/resumes/download', async (c) => {
-  const env: any = c.env;
-  const key = c.req.query('key');
-  const customName = c.req.query('name') || 'resume.pdf';
+  const employerEmail = await getAuthenticatedEmployerEmail(c);
+  if (!employerEmail) {
+    return c.text('Unauthorized', 401);
+  }
 
-  if (!key) {
-    return c.text('Missing key parameter', 400);
+  const env: any = c.env;
+  const key = String(c.req.query('key') || '').trim();
+  const customName = String(c.req.query('name') || 'resume.pdf').replace(/[^\w.\-() ]+/g, '_').slice(0, 100);
+
+  if (!key || !key.startsWith('resumes/') || key.includes('..')) {
+    return c.text('Invalid or missing resume key', 400);
   }
 
   try {
@@ -1266,6 +1462,7 @@ employerPortalRouter.get('/api/resumes/download', async (c) => {
     const headers = new Headers();
     object.writeHttpMetadata(headers);
     headers.set('etag', object.httpEtag);
+    headers.set('Cache-Control', 'private, no-store');
     headers.set('Content-Disposition', `attachment; filename="${encodeURIComponent(customName)}"`);
 
     return c.body(object.body, 200, Object.fromEntries(headers.entries()));

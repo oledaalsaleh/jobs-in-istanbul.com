@@ -589,27 +589,35 @@ export function generateMetaTags(
     ? `\n  <meta name="googlebot" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">\n  <meta name="bingbot" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">`
     : '';
 
+  const safeTitleText = String(title || '').replace(/[<>]/g, '');
+  const escAttr = (v: unknown) => String(v ?? '').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const safeTitleAttr = escAttr(title);
+  const safeDescAttr = escAttr(desc);
+  const safeKeywordsAttr = escAttr(keywordsStr);
+  const safeCanonicalAttr = escAttr(canonicalUrl);
+  const safeImageAttr = escAttr(data.image || `${siteUrl}/public/images/og-share.png`);
+
   return `
   <!-- Primary Meta Tags -->
-  <title>${title}</title>
-  <meta name="title" content="${title}">
-  <meta name="description" content="${desc}">
-  <meta name="keywords" content="${keywordsStr}">
-  <meta name="robots" content="${robotsStr}">${richBotDirectives}
-  <link rel="canonical" href="${canonicalUrl}">
+  <title>${safeTitleText}</title>
+  <meta name="title" content="${safeTitleAttr}">
+  <meta name="description" content="${safeDescAttr}">
+  <meta name="keywords" content="${safeKeywordsAttr}">
+  <meta name="robots" content="${escAttr(robotsStr)}">${richBotDirectives}
+  <link rel="canonical" href="${safeCanonicalAttr}">
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   
   <!-- i18n Multilingual Links -->
   ${hreflangTags}
-  <link rel="alternate" hreflang="x-default" href="${xDefaultUrl}">
+  <link rel="alternate" hreflang="x-default" href="${escAttr(xDefaultUrl)}">
 
   <!-- Open Graph / Facebook / Telegram / WhatsApp -->
   <meta property="og:site_name" content="Jobs in Istanbul">
   <meta property="og:type" content="${(pageType === 'job' || pageType === 'blog_post') ? 'article' : 'website'}">
-  <meta property="og:url" content="${canonicalUrl}">
-  <meta property="og:title" content="${title}">
-  <meta property="og:description" content="${desc}">
-  <meta property="og:image" content="${data.image || `${siteUrl}/public/images/og-share.png`}">
+  <meta property="og:url" content="${safeCanonicalAttr}">
+  <meta property="og:title" content="${safeTitleAttr}">
+  <meta property="og:description" content="${safeDescAttr}">
+  <meta property="og:image" content="${safeImageAttr}">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:locale" content="${ogLocaleStr}">
@@ -618,10 +626,10 @@ export function generateMetaTags(
 
   <!-- Twitter -->
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:url" content="${canonicalUrl}">
-  <meta name="twitter:title" content="${title}">
-  <meta name="twitter:description" content="${desc}">
-  <meta name="twitter:image" content="${data.image || `${siteUrl}/public/images/og-share.png`}">
+  <meta name="twitter:url" content="${safeCanonicalAttr}">
+  <meta name="twitter:title" content="${safeTitleAttr}">
+  <meta name="twitter:description" content="${safeDescAttr}">
+  <meta name="twitter:image" content="${safeImageAttr}">
   `;
 }
 

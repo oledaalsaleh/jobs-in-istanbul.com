@@ -74,6 +74,11 @@ const config: SonicJSConfig = {
           try { ctx = c.executionCtx; } catch (e) {}
           return publicRouter.fetch(c.req.raw, c.env, ctx);
         }
+        if (c.req.path === '/api/resumes/download' || c.req.path === '/api/videos/stream') {
+          let ctx: any;
+          try { ctx = c.executionCtx; } catch (e) {}
+          return employerPortalRouter.fetch(c.req.raw, c.env, ctx);
+        }
         if (c.req.path.startsWith('/auth/')) {
           c.header('X-Robots-Tag', 'noindex, nofollow, noarchive');
         }
@@ -213,6 +218,7 @@ function applySecurityHeaders(headers: Headers): Headers {
   if (!headers.has('Referrer-Policy')) headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   if (!headers.has('Permissions-Policy')) headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   if (!headers.has('Strict-Transport-Security')) headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+  if (!headers.has('Content-Security-Policy')) headers.set('Content-Security-Policy', "base-uri 'self'; object-src 'none'; frame-ancestors 'self'");
   if (!headers.has('X-XSS-Protection')) headers.set('X-XSS-Protection', '1; mode=block');
   return headers;
 }

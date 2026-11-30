@@ -1,15 +1,30 @@
 import { Hono } from 'hono'
-import { rateLimiter } from '../middleware/security'
+import { sign, verify } from 'hono/jwt'
+import { getCookie, setCookie } from 'hono/cookie'
+import { rateLimiter, resolveJwtSecret, verifyAdminBearerOrSecret } from '../middleware/security'
 import { runWorkersAiChat } from '../utils/workers-ai'
 
 export const adminAiRouter = new Hono()
 
+const ADMIN_AI_COOKIE = 'admin_ai_session'
+
 adminAiRouter.post('/api/admin/process-ai', rateLimiter(5, 5), async (c) => {
   const env: any = c.env;
   
-  // Basic security check: ensure an Admin API Key is provided
-  const authHeader = c.req.header('Authorization');
-  if (!authHeader || authHeader !== `Bearer ${env.JWT_SECRET}`) {
+  // Verify either Bearer/API-Key admin token OR short-lived HttpOnly signed admin UI cookie
+  let authorized = verifyAdminBearerOrSecret(c);
+  if (!authorized) {
+    const uiCookie = getCookie(c, ADMIN_AI_COOKIE);
+    if (uiCookie) {
+      try {
+        const payload = await verify(uiCookie, resolveJwtSecret(env), 'HS256');
+        if (payload?.purpose === 'admin-ai-ui') {
+          authorized = true;
+        }
+      } catch {}
+    }
+  }
+  if (!authorized) {
     return c.json({ error: 'Unauthorized' }, 401);
   }
 
@@ -88,15 +103,32 @@ adminAiRouter.post('/api/admin/process-ai', rateLimiter(5, 5), async (c) => {
   }
 })
 
-// Admin UI for the AI Extractor
-adminAiRouter.get('/admin/ai-extractor', (c) => {
+// Admin UI for the AI Extractor (Protected by SonicJS /admin auth; never exposes raw JWT_SECRET in HTML)
+adminAiRouter.get('/admin/ai-extractor', async (c) => {
   const env: any = c.env;
+  try {
+    const uiToken = await sign(
+      { purpose: 'admin-ai-ui', exp: Math.floor(Date.now() / 1000) + 7200 },
+      resolveJwtSecret(env),
+      'HS256'
+    );
+    setCookie(c, ADMIN_AI_COOKIE, uiToken, {
+      path: '/',
+      httpOnly: true,
+      secure: env?.ENVIRONMENT === 'production',
+      sameSite: 'Strict',
+      maxAge: 7200
+    });
+  } catch (e) {
+    console.error('Failed to issue admin AI UI cookie:', e);
+  }
   
   const html = `
   <!DOCTYPE html>
   <html lang="ar" dir="rtl">
   <head>
     <meta charset="UTF-8">
+    <meta name="robots" content="noindex, nofollow">
     <title>AI Job Extractor - Admin</title>
     <style>
       body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f4f4f9; padding: 40px; color: #333; }
@@ -138,20 +170,29 @@ adminAiRouter.get('/admin/ai-extractor', (c) => {
         try {
           const response = await fetch('/api/admin/process-ai', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer ${env.JWT_SECRET}'
+              'Content-Type': 'application/json'
             },
             body: JSON.stringify({ text })
           });
           
           const data = await response.json();
           if (response.ok) {
-            resBox.innerHTML = '<h3>تم بنجاح! ✅</h3><p>' + data.message + '</p><pre dir="ltr" style="text-align: left; background:#fff; padding:10px;">' + JSON.stringify(data.data, null, 2) + '</pre>';
+            resBox.textContent = '';
+            const h3 = document.createElement('h3');
+            h3.textContent = 'تم بنجاح! ✅';
+            const p = document.createElement('p');
+            p.textContent = data.message || '';
+            const pre = document.createElement('pre');
+            pre.dir = 'ltr';
+            pre.style.cssText = 'text-align: left; background:#fff; padding:10px;';
+            pre.textContent = JSON.stringify(data.data, null, 2);
+            resBox.append(h3, p, pre);
             resBox.style.display = 'block';
             document.getElementById('rawText').value = '';
           } else {
-            errBox.innerHTML = 'خطأ: ' + (data.error || 'فشل المعالجة') + '<br><small dir="ltr" style="display:block;margin-top:10px;color:#777;background:#fff;padding:5px;border:1px dashed #ccc;overflow-x:auto;">' + (data.details || 'No details available') + '</small>';
+            errBox.textContent = 'خطأ: ' + (data.error || 'فشل المعالجة') + (data.details ? ' — ' + data.details : '');
             errBox.style.display = 'block';
           }
         } catch(e) {

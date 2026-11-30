@@ -7,7 +7,7 @@ import { runGoldScraper } from '../services/gold-scraper';
 import { sendTelegramAlert } from '../services/telegram';
 import { sendFcmJobNotification } from '../services/fcm';
 import { autoIndexUnindexedJobs, pingSearchEngineSitemaps } from '../services/auto-indexing';
-import { rateLimiter } from '../middleware/security';
+import { rateLimiter, verifyAdminBearerOrSecret, isSafeExternalHttpUrl, timingSafeEqualStr } from '../middleware/security';
 
 export const scraperRouter = new Hono();
 
@@ -15,9 +15,7 @@ export const scraperRouter = new Hono();
 scraperRouter.post('/api/admin/trigger-scrape', rateLimiter(5, 5), async (c) => {
   const env: any = c.env;
   
-  // Basic security check: ensure an Admin API Key is provided via JWT_SECRET Bearer token
-  const authHeader = c.req.header('Authorization');
-  if (!authHeader || authHeader !== `Bearer ${env.JWT_SECRET}`) {
+  if (!verifyAdminBearerOrSecret(c)) {
     return c.json({ error: 'Unauthorized' }, 401);
   }
 
@@ -68,9 +66,7 @@ scraperRouter.post('/api/admin/trigger-scrape', rateLimiter(5, 5), async (c) => 
 // Unified Admin API endpoint to trigger synchronization for currencies, gold, and jobs
 const handleSyncAll = async (c: any) => {
   const env: any = c.env;
-  const token = (c.req.query('secret') || c.req.header('Authorization')?.replace('Bearer ', '') || '').trim();
-  const validSecret = env.JWT_SECRET || env.ADMIN_SYNC_SECRET;
-  if (!token || !validSecret || token !== validSecret) {
+  if (!verifyAdminBearerOrSecret(c, true)) {
     return c.json({ error: 'Unauthorized. Valid secret required.' }, 401);
   }
 
@@ -163,9 +159,7 @@ scraperRouter.post('/admin-api/sync-all', rateLimiter(5, 5), handleSyncAll);
 // Dedicated Admin API endpoint to trigger search engine auto-indexing
 const handleTriggerIndexing = async (c: any) => {
   const env: any = c.env;
-  const token = (c.req.query('secret') || c.req.header('Authorization')?.replace('Bearer ', '') || '').trim();
-  const validSecret = env.JWT_SECRET || env.ADMIN_SYNC_SECRET;
-  if (!token || !validSecret || token !== validSecret) {
+  if (!verifyAdminBearerOrSecret(c, true)) {
     return c.json({ error: 'Unauthorized. Valid secret required.' }, 401);
   }
 
@@ -193,9 +187,7 @@ scraperRouter.post('/api/admin/trigger-indexing', rateLimiter(5, 5), handleTrigg
 // Dedicated Admin API endpoint to trigger job scraping and publishing
 const handleRefreshJobs = async (c: any) => {
   const env: any = c.env;
-  const token = (c.req.query('secret') || c.req.header('Authorization')?.replace('Bearer ', '') || '').trim();
-  const validSecret = env.JWT_SECRET || env.ADMIN_SYNC_SECRET;
-  if (!token || !validSecret || token !== validSecret) {
+  if (!verifyAdminBearerOrSecret(c, true)) {
     return c.json({ error: 'Unauthorized. Valid secret required.' }, 401);
   }
 
@@ -269,8 +261,11 @@ const handleRefreshJobs = async (c: any) => {
 scraperRouter.get('/admin-api/refresh-jobs', rateLimiter(5, 5), handleRefreshJobs);
 scraperRouter.post('/admin-api/refresh-jobs', rateLimiter(5, 5), handleRefreshJobs);
 
-// Dedicated Admin API endpoint to purge all caches (KV + Global Edge Cache) instantly
-scraperRouter.get('/admin-api/purge-cache', async (c) => {
+// Dedicated Admin API endpoint to purge all caches (KV + Global Edge Cache) instantly (Authenticated + Rate Limited)
+const handlePurgeCache = async (c: any) => {
+  if (!verifyAdminBearerOrSecret(c, true)) {
+    return c.json({ error: 'Unauthorized. Valid secret required.' }, 401);
+  }
   const env: any = c.env;
   const newVer = 'v_' + Date.now();
   if (env.CACHE_KV) {
@@ -283,28 +278,15 @@ scraperRouter.get('/admin-api/purge-cache', async (c) => {
     version: newVer,
     timestamp: new Date().toISOString()
   });
-});
-scraperRouter.post('/admin-api/purge-cache', async (c) => {
-  const env: any = c.env;
-  const newVer = 'v_' + Date.now();
-  if (env.CACHE_KV) {
-    await env.CACHE_KV.delete('kv_jobs_recent').catch(() => {});
-    await env.CACHE_KV.put('edge_cache_version', newVer).catch(() => {});
-  }
-  return c.json({
-    success: true,
-    message: 'Global edge cache and KV cache purged successfully.',
-    version: newVer,
-    timestamp: new Date().toISOString()
-  });
-});
+};
+scraperRouter.get('/admin-api/purge-cache', rateLimiter(5, 5), handlePurgeCache);
+scraperRouter.post('/admin-api/purge-cache', rateLimiter(5, 5), handlePurgeCache);
 
 // Secure admin endpoint to manually trigger a currency scrape cycle
 scraperRouter.post('/api/admin/trigger-currency-scrape', rateLimiter(5, 5), async (c) => {
   const env: any = c.env;
   
-  const authHeader = c.req.header('Authorization');
-  if (authHeader !== `Bearer ${env.JWT_SECRET}`) {
+  if (!verifyAdminBearerOrSecret(c)) {
     return c.json({ error: 'Unauthorized' }, 401);
   }
 
@@ -334,8 +316,7 @@ scraperRouter.post('/api/admin/trigger-currency-scrape', rateLimiter(5, 5), asyn
 scraperRouter.post('/api/admin/trigger-gold-scrape', rateLimiter(5, 5), async (c) => {
   const env: any = c.env;
   
-  const authHeader = c.req.header('Authorization');
-  if (authHeader !== `Bearer ${env.JWT_SECRET}`) {
+  if (!verifyAdminBearerOrSecret(c)) {
     return c.json({ error: 'Unauthorized' }, 401);
   }
 
@@ -365,9 +346,7 @@ scraperRouter.post('/api/admin/trigger-gold-scrape', rateLimiter(5, 5), async (c
 scraperRouter.post('/api/admin/optimize-all-jobs-seo', rateLimiter(5, 5), async (c) => {
   const env: any = c.env;
 
-  // Basic security check
-  const authHeader = c.req.header('Authorization');
-  if (authHeader !== `Bearer ${env.JWT_SECRET}`) {
+  if (!verifyAdminBearerOrSecret(c)) {
     return c.json({ error: 'Unauthorized' }, 401);
   }
 
@@ -493,19 +472,16 @@ scraperRouter.post('/api/admin/optimize-all-jobs-seo', rateLimiter(5, 5), async 
   }
 });
 
-// Helper to authenticate requests using either JWT_SECRET or GEMINI_API_KEY
-function authenticateRequest(c: any): boolean {
-  const env = c.env;
-  const authHeader = c.req.header('Authorization') || '';
-  const tokenFromHeader = authHeader.replace(/^Bearer\s+/i, '').trim();
-  const apiKeyHeader = (c.req.header('X-API-Key') || '').trim();
-  const queryKey = (c.req.query('apiKey') || c.req.query('key') || '').trim();
-
-  const candidateKey = tokenFromHeader || apiKeyHeader || queryKey;
-  if (!candidateKey) return false;
-
-  const validKeys = [env.JWT_SECRET, env.GEMINI_API_KEY].filter(Boolean);
-  return validKeys.some((validKey) => candidateKey === validKey);
+// Helper to authenticate admin publishing requests strictly via admin secrets (never GEMINI_API_KEY)
+function authenticateRequest(c: any, bodyApiKey?: string): boolean {
+  if (verifyAdminBearerOrSecret(c)) return true;
+  const env = c.env || {};
+  const candidate = String(bodyApiKey || '').trim();
+  if (!candidate || candidate.length < 8) return false;
+  const adminSecrets = [env.JWT_SECRET, env.ADMIN_SYNC_SECRET, env.BETTER_AUTH_SECRET]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v.length >= 8);
+  return adminSecrets.some((sec) => timingSafeEqualStr(candidate, sec));
 }
 
 // Endpoint to automatically analyze, SEO-optimize, and publish a job via API
@@ -519,14 +495,14 @@ const handleAutoPublishJob = async (c: any) => {
     body = {};
   }
 
-  // Verify authentication
+  // Verify authentication (strictly admin secrets, never third-party AI API keys)
   const providedKey = body.apiKey || body.key;
-  const isAuth = authenticateRequest(c) || (providedKey && (providedKey === env.JWT_SECRET || providedKey === env.GEMINI_API_KEY));
+  const isAuth = authenticateRequest(c, providedKey);
 
   if (!isAuth) {
     return c.json({
       success: false,
-      error: 'Unauthorized. Provide valid Authorization Bearer token, X-API-Key header, or apiKey in query/body.'
+      error: 'Unauthorized. Provide valid Authorization Bearer token or X-API-Key header.'
     }, 401);
   }
 
@@ -534,8 +510,11 @@ const handleAutoPublishJob = async (c: any) => {
     let rawText = (body.text || body.rawText || body.content || '').trim();
     const sourceUrl = (body.url || body.sourceUrl || '').trim();
 
-    // 1. If URL is provided and no text is provided, fetch and extract text from URL
+    // 1. If URL is provided and no text is provided, validate SSRF safety before fetching
     if (sourceUrl && !rawText) {
+      if (!isSafeExternalHttpUrl(sourceUrl)) {
+        return c.json({ success: false, error: 'Invalid or disallowed source URL.' }, 400);
+      }
       console.log(`[AUTO-PUBLISH API] Fetching content from URL: ${sourceUrl}`);
       const headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
