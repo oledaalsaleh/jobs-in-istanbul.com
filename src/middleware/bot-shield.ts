@@ -13,7 +13,7 @@
 
 // Trusted Search Engines, AdSense Crawlers, Policy Renderers & Social Preview Bots (Never block or throttle)
 const TRUSTED_BOT_UA_REGEX =
-  /googlebot|google-inspectiontool|googleother|storebot-google|mediapartners-google|adsbot-google|feedfetcher-google|apis-google|google-read-aloud|google-extended|google\s*favicon|chrome-lighthouse|bingbot|bingpreview|adidxbot|msnbot|duckduckbot|slurp|yandexbot|yandeximages|yandex\.com\/bots|applebot|bravebot|seznambot|yeti\/|naverbot|petalbot|baiduspider|oai-searchbot|chatgpt-user|gptbot|perplexitybot|claudebot|claude-web|telegrambot|whatsapp|facebookexternalhit|facebot|twitterbot|linkedinbot|discordbot|slackbot/i;
+  /googlebot|google-inspectiontool|googleother|storebot-google|mediapartners-google|adsbot-google|feedfetcher-google|apis-google|google-read-aloud|google-extended|google\s*favicon|chrome-lighthouse|ezoic|ezbot|adstxtmanager|bingbot|bingpreview|adidxbot|msnbot|duckduckbot|slurp|yandexbot|yandeximages|yandex\.com\/bots|applebot|bravebot|seznambot|yeti\/|naverbot|petalbot|baiduspider|oai-searchbot|chatgpt-user|gptbot|perplexitybot|claudebot|claude-web|telegrambot|whatsapp|facebookexternalhit|facebot|twitterbot|linkedinbot|discordbot|slackbot/i;
 
 // Known Malicious Bots, Content Scrapers, SEO Link Harvesters & Attack Tools
 // Note: HeadlessChrome is intentionally NOT blocked because Google AdSense review/preview renderers use Chromium headless engines.

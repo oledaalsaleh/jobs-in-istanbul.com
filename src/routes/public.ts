@@ -1101,11 +1101,26 @@ export function renderLayout(c: any, title: string, contentHtml: string, locale:
 
   void langSwitchUrl;
 
+  const allowMonetizationAds = !(
+    /\bnoindex\b/i.test(seoHtml || '') ||
+    /(?:^|\/)(?:employer|candidate|admin|auth|login|register|verify|submit-job|install)(?:\/|$)/i.test(requestPath || '')
+  );
+
   return `<!DOCTYPE html>
 <html lang="${locale}" dir="${isRtl ? 'rtl' : 'ltr'}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  ${allowMonetizationAds ? `<!-- Ezoic Privacy / GateKeeper CMP (Must load before ad & analytics scripts) -->
+  <script data-cfasync="false" src="https://cmp.gatekeeperconsent.com/min.js"></script>
+  <script data-cfasync="false" src="https://the.gatekeeperconsent.com/cmp.min.js"></script>
+  <!-- Ezoic Standalone JavaScript Integration & Analytics -->
+  <script async src="//www.ezojs.com/ezoic/sa.min.js"></script>
+  <script>
+    window.ezstandalone = window.ezstandalone || {};
+    ezstandalone.cmd = ezstandalone.cmd || [];
+  </script>
+  <script src="//ezoicanalytics.com/analytics.js"></script>` : ''}
   ${c.env?.GOOGLE_SITE_VERIFICATION && c.env.GOOGLE_SITE_VERIFICATION !== 'ADD_YOUR_GOOGLE_VERIFICATION_CODE_HERE' ? `<meta name="google-site-verification" content="${c.env.GOOGLE_SITE_VERIFICATION}" />` : ''}
   ${c.env?.BING_SITE_VERIFICATION ? `<meta name="msvalidate.01" content="${c.env.BING_SITE_VERIFICATION}" />` : ''}
   ${c.env?.YANDEX_SITE_VERIFICATION ? `<meta name="yandex-verification" content="${c.env.YANDEX_SITE_VERIFICATION}" />` : ''}
@@ -1126,9 +1141,9 @@ export function renderLayout(c: any, title: string, contentHtml: string, locale:
   </script>
   <!-- Google AdSense Account Verification & Auto-Ads (suppressed on 404/noindex/auth/form-only screens per AdSense Policy) -->
   <meta name="google-adsense-account" content="ca-pub-2220383290034920">
-  ${(/\bnoindex\b/i.test(seoHtml || '') || /(?:^|\/)(?:employer|candidate|admin|auth|login|register|verify|submit-job|install)(?:\/|$)/i.test(requestPath || ''))
-    ? ''
-    : '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2220383290034920" crossorigin="anonymous"></script>'}
+  ${allowMonetizationAds
+    ? '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2220383290034920" crossorigin="anonymous"></script>'
+    : ''}
   ${seoHtml ? seoHtml : `<title>${title} | ${t.tagline}</title>`}
 
   <!-- كود ربط ملف معلومات التطبيق Manifest -->
@@ -2303,6 +2318,15 @@ export function renderLayout(c: any, title: string, contentHtml: string, locale:
       if (banner) banner.style.display = 'none';
     }
   </script>
+  ${allowMonetizationAds ? `<script>
+    window.ezstandalone = window.ezstandalone || {};
+    ezstandalone.cmd = ezstandalone.cmd || [];
+    ezstandalone.cmd.push(function () {
+      if (typeof ezstandalone.showAds === 'function') {
+        ezstandalone.showAds();
+      }
+    });
+  </script>` : ''}
 </body>
 </html>`;
 }

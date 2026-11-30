@@ -289,11 +289,62 @@ export default {
       });
     }
 
-    // Serve app-ads.txt and ads.txt on root, /blog, /:locale/blog, or any subpath (Google AdMob / IAB Tech Lab verification)
-    if (url.pathname === '/app-ads.txt' || url.pathname === '/ads.txt' || url.pathname.endsWith('/app-ads.txt') || url.pathname.endsWith('/ads.txt')) {
+    // Serve app-ads.txt on root, /blog, /:locale/blog, or any subpath (Google AdMob / Google Play verification — never redirected)
+    if (url.pathname === '/app-ads.txt' || url.pathname.endsWith('/app-ads.txt')) {
       const adsHeaders = new Headers({
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'public, max-age=86400'
+      });
+      applySecurityHeaders(adsHeaders);
+      return new Response('google.com, pub-2220383290034920, DIRECT, f08c47fec0942fa0\n', {
+        status: 200,
+        headers: adsHeaders
+      });
+    }
+
+    // Serve web /ads.txt: automatically 301-redirects to Ezoic Ads.txt Manager once configured or live,
+    // while safely serving the direct AdSense record until Ezoic Ads.txt Manager finishes provisioning.
+    if (url.pathname === '/ads.txt' || url.pathname.endsWith('/ads.txt')) {
+      let ezoicRedirectTarget = String(env?.EZOIC_ADSTXT_URL || '').trim();
+      if (!ezoicRedirectTarget && env?.CACHE_KV) {
+        try {
+          const kvTarget = await env.CACHE_KV.get('ezoic_adstxt_url');
+          if (kvTarget && kvTarget.startsWith('https://')) {
+            ezoicRedirectTarget = kvTarget.trim();
+          }
+        } catch {}
+      }
+
+      if (!ezoicRedirectTarget && env?.ENVIRONMENT === 'production' && url.pathname === '/ads.txt') {
+        const defaultEzoicUrl = 'https://srv.adstxtmanager.com/19390/jobs-in-istanbul.com';
+        try {
+          const cachedState = env?.CACHE_KV ? await env.CACHE_KV.get('kv_ezoic_adstxt_active') : null;
+          if (cachedState === '1') {
+            ezoicRedirectTarget = defaultEzoicUrl;
+          } else if (cachedState !== '0') {
+            const probe = await fetch(defaultEzoicUrl, { signal: AbortSignal.timeout(2500) });
+            const body = probe.ok ? await probe.text() : '';
+            const isLive = probe.ok && body.includes(',') && body.trim().length > 20;
+            if (env?.CACHE_KV) {
+              env.CACHE_KV.put('kv_ezoic_adstxt_active', isLive ? '1' : '0', { expirationTtl: isLive ? 3600 : 60 }).catch(() => {});
+            }
+            if (isLive) ezoicRedirectTarget = defaultEzoicUrl;
+          }
+        } catch {}
+      }
+
+      if (ezoicRedirectTarget) {
+        const redirectHeaders = new Headers({
+          'Location': ezoicRedirectTarget,
+          'Cache-Control': 'public, max-age=3600'
+        });
+        applySecurityHeaders(redirectHeaders);
+        return new Response(null, { status: 301, headers: redirectHeaders });
+      }
+
+      const adsHeaders = new Headers({
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=300'
       });
       applySecurityHeaders(adsHeaders);
       return new Response('google.com, pub-2220383290034920, DIRECT, f08c47fec0942fa0\n', {

@@ -15,6 +15,7 @@ seoRouter.get('/robots.txt', (c) => {
 User-agent: Googlebot-Image
 User-agent: Googlebot-News
 User-agent: Mediapartners-Google
+User-agent: EzoicBot
 User-agent: Bingbot
 User-agent: MSNBot
 User-agent: Slurp

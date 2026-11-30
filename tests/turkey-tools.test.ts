@@ -213,4 +213,28 @@ describe('7 New High-Traffic Turkey & Istanbul Daily Tools Suite', () => {
     expect(result.model).toBe(WORKERS_AI_CHAT_MODELS[1])
     expect(result.text).toContain('Senior Sales Representative')
   })
+
+  test('Ezoic Standalone JS + GateKeeper CMP loads on content pages (suppressed on 404/login) and /ads.txt 301-redirects when EZOIC_ADSTXT_URL is set while preserving /app-ads.txt', async () => {
+    const contentRes = await app.request('/ar/tools', { method: 'GET' }, mockEnv)
+    expect(contentRes.status).toBe(200)
+    const contentHtml = await contentRes.text()
+    expect(contentHtml).toContain('https://cmp.gatekeeperconsent.com/min.js')
+    expect(contentHtml).toContain('https://the.gatekeeperconsent.com/cmp.min.js')
+    expect(contentHtml).toContain('//www.ezojs.com/ezoic/sa.min.js')
+    expect(contentHtml).toContain('//ezoicanalytics.com/analytics.js')
+    expect(contentHtml).toContain('ezstandalone.showAds()')
+
+    const loginRes = await app.request('/ar/employer/login', { method: 'GET' }, mockEnv)
+    expect(loginRes.status).toBe(200)
+    expect(await loginRes.text()).not.toContain('//www.ezojs.com/ezoic/sa.min.js')
+
+    const ezoicEnv = { ...mockEnv, EZOIC_ADSTXT_URL: 'https://srv.adstxtmanager.com/19390/jobs-in-istanbul.com' }
+    const adsRedirect = await worker.fetch(new Request('https://jobs-in-istanbul.com/ads.txt', { headers: { 'User-Agent': 'EzoicBot/1.0' } }), ezoicEnv, {} as any)
+    expect(adsRedirect.status).toBe(301)
+    expect(adsRedirect.headers.get('location')).toBe('https://srv.adstxtmanager.com/19390/jobs-in-istanbul.com')
+
+    const appAdsRes = await worker.fetch(new Request('https://jobs-in-istanbul.com/app-ads.txt', { headers: { 'User-Agent': 'Googlebot' } }), ezoicEnv, {} as any)
+    expect(appAdsRes.status).toBe(200)
+    expect(await appAdsRes.text()).toContain('pub-2220383290034920')
+  })
 })
