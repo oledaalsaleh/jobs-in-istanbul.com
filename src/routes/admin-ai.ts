@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { rateLimiter } from '../middleware/security'
+import { runWorkersAiChat } from '../utils/workers-ai'
 
 export const adminAiRouter = new Hono()
 
@@ -34,8 +35,8 @@ adminAiRouter.post('/api/admin/process-ai', rateLimiter(5, 5), async (c) => {
       "salary": "الراتب إن وجد"
     }`;
 
-    // 1. Call Cloudflare AI
-    const aiResponse: any = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fp8', {
+    // 1. Call Cloudflare AI (active fallback chain)
+    const { text: aiText } = await runWorkersAiChat(env.AI, {
       messages: [
         { role: 'system', content: aiPrompt },
         { role: 'user', content: rawText }
@@ -43,7 +44,7 @@ adminAiRouter.post('/api/admin/process-ai', rateLimiter(5, 5), async (c) => {
     });
 
     // 2. Parse AI response
-    let rawResponse = aiResponse.response;
+    let rawResponse = aiText;
     // Strip markdown formatting if AI added it
     rawResponse = rawResponse.replace(/\`\`\`json/g, '').replace(/\`\`\`/g, '').trim();
     

@@ -2,6 +2,7 @@ import type { D1Database } from '@cloudflare/workers-types';
 import { optimizeSeoWithGemini } from './gemini-seo';
 import { sendTelegramAlert } from './telegram';
 import { autoIndexAndNotifyJob } from './auto-indexing';
+import { runWorkersAiChat } from '../utils/workers-ai';
 
 export interface ScrapedJobData {
   title_ar: string;
@@ -284,7 +285,7 @@ JSON structure:
 }
 `;
 
-  const aiResponse: any = await ai.run('@cf/meta/llama-3.1-8b-instruct-fp8', {
+  const { model: usedModel, text: rawAiText } = await runWorkersAiChat(ai, {
     messages: [
       { role: 'system', content: aiPrompt },
       { role: 'user', content: rawText }
@@ -292,25 +293,9 @@ JSON structure:
     max_tokens: 1800
   });
 
-  console.log(`[AI RESPONSE DEBUG] Raw aiResponse structure:`, JSON.stringify(aiResponse));
+  console.log(`[AI RESPONSE DEBUG] Used Workers AI model: ${usedModel} (${rawAiText.length} chars)`);
 
-  let responseText = '';
-  if (typeof aiResponse === 'string') {
-    responseText = aiResponse;
-  } else if (aiResponse && typeof aiResponse === 'object') {
-    if (typeof aiResponse.response === 'string') {
-      responseText = aiResponse.response;
-    } else if (typeof aiResponse.result === 'string') {
-      responseText = aiResponse.result;
-    } else if (aiResponse.result && typeof aiResponse.result === 'object' && typeof aiResponse.result.text === 'string') {
-      responseText = aiResponse.result.text;
-    } else if (aiResponse.response && typeof aiResponse.response === 'object' && typeof aiResponse.response.text === 'string') {
-      responseText = aiResponse.response.text;
-    } else {
-      responseText = JSON.stringify(aiResponse);
-    }
-  }
-
+  let responseText = rawAiText;
   if (!responseText) {
     throw new Error('AI returned an empty response.');
   }
@@ -375,7 +360,7 @@ Job text:
 ${rawText}
 `;
 
-  const models = ['gemini-2.5-flash', 'gemini-3.5-flash'];
+  const models = ['gemini-2.5-flash', 'gemini-3.5-flash-lite'];
   for (let attempt = 1; attempt <= retries; attempt++) {
     const modelToUse = models[(attempt - 1) % models.length];
     try {
@@ -975,6 +960,9 @@ export async function runScraper(
         if (qualityCheck.reject) {
           details.push(`[SKIP QUALITY] Skipped low-quality listing at ${url}: ${qualityCheck.reason}`);
           scrapedUrls.add(url);
+          if (env.CACHE_KV) {
+            env.CACHE_KV.put('kv_scraped_urls', JSON.stringify([...scrapedUrls]), { expirationTtl: 86400 }).catch(() => {});
+          }
           continue;
         }
 

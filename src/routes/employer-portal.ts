@@ -3,6 +3,7 @@ import { sign, verify } from 'hono/jwt'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { renderLayout } from './public'
 import { rateLimiter, verifyTurnstileToken } from '../middleware/security'
+import { runWorkersAiChat } from '../utils/workers-ai'
 
 export const employerPortalRouter = new Hono()
 
@@ -1079,11 +1080,11 @@ employerPortalRouter.post('/api/employer/generate-desc', rateLimiter(5, 10), asy
       The output should be formatted with clean HTML paragraph tags (<p>, <ul>, <li>, <h3>) and look extremely premium. Write it in English.
     `;
 
-    const aiResponse: any = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fp8', {
+    const { text: description } = await runWorkersAiChat(env.AI, {
       messages: [{ role: 'user', content: aiPrompt }]
     });
 
-    return c.json({ description: aiResponse.response });
+    return c.json({ description });
 
   } catch(err: any) {
     return c.json({ error: 'AI generation failed: ' + err.message }, 500);
@@ -1127,11 +1128,11 @@ employerPortalRouter.post('/api/employer/generate-quiz', rateLimiter(5, 10), asy
       The options must be brief and one option must exactly match the answer field.
     `;
 
-    const aiResponse: any = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fp8', {
+    const { text: aiQuizText } = await runWorkersAiChat(env.AI, {
       messages: [{ role: 'user', content: aiPrompt + "\nJob Details:\nTitle: " + title + "\nDescription: " + (description || '') }]
     });
 
-    let rawResponse = aiResponse.response;
+    let rawResponse = aiQuizText;
     rawResponse = rawResponse.replace(/```json/g, '').replace(/```/g, '').trim();
     
     const startIdx = rawResponse.indexOf('[');

@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { renderLayout } from './public'
 import { rateLimiter } from '../middleware/security'
+import { runWorkersAiChat } from '../utils/workers-ai'
 
 export const aiFeaturesRouter = new Hono()
 
@@ -277,14 +278,14 @@ aiFeaturesRouter.post('/api/cv-optimize', rateLimiter(3, 10), async (c) => {
       ${experience}
     `;
 
-    const aiResponse: any = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fp8', {
+    const { text: aiText } = await runWorkersAiChat(env.AI, {
       messages: [
         { role: 'system', content: aiPrompt },
         { role: 'user', content: userMessage }
       ]
     });
 
-    let rawResponse = aiResponse.response;
+    let rawResponse = aiText;
     rawResponse = rawResponse.replace(/\`\`\`json/g, '').replace(/\`\`\`/g, '').trim();
 
     const parsed = JSON.parse(rawResponse);
@@ -1714,24 +1715,13 @@ ${jobDesc || 'No details provided'}
 `;
 
   try {
-    const aiResponse: any = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fp8', {
+    const { text: rawResponse } = await runWorkersAiChat(env.AI, {
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt }
       ],
       max_tokens: 1500
     });
-
-    let rawResponse = '';
-    if (typeof aiResponse === 'string') {
-      rawResponse = aiResponse;
-    } else if (aiResponse && aiResponse.response) {
-      rawResponse = aiResponse.response;
-    } else if (aiResponse && aiResponse.result) {
-      rawResponse = aiResponse.result;
-    } else {
-      rawResponse = JSON.stringify(aiResponse);
-    }
 
     return c.json({ coverLetter: rawResponse.trim() });
   } catch(err: any) {
@@ -2873,21 +2863,10 @@ Do NOT write conversational intros, code blocks, or notes. Print ONLY the 3 ques
 `;
 
     try {
-      const aiResponse: any = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fp8', {
+      const { text: rawText } = await runWorkersAiChat(env.AI, {
         messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: 'Generate 3 questions.' }],
         max_tokens: 500
       });
-
-      let rawText = '';
-      if (typeof aiResponse === 'string') {
-        rawText = aiResponse;
-      } else if (aiResponse && aiResponse.response) {
-        rawText = aiResponse.response;
-      } else if (aiResponse && aiResponse.result) {
-        rawText = aiResponse.result;
-      } else {
-        rawText = JSON.stringify(aiResponse);
-      }
 
       const qList = rawText.split('\n')
         .map(q => q.trim().replace(/^(\d+[\.\)\-]\s*)/, '')) 
@@ -2946,21 +2925,10 @@ Do NOT wrap the JSON in markdown code blocks, do not write comments, do not add 
 `;
 
     try {
-      const aiResponse: any = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fp8', {
+      let { text: rawText } = await runWorkersAiChat(env.AI, {
         messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: qaText }],
         max_tokens: 1200
       });
-
-      let rawText = '';
-      if (typeof aiResponse === 'string') {
-        rawText = aiResponse;
-      } else if (aiResponse && aiResponse.response) {
-        rawText = aiResponse.response;
-      } else if (aiResponse && aiResponse.result) {
-        rawText = aiResponse.result;
-      } else {
-        rawText = JSON.stringify(aiResponse);
-      }
 
       rawText = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
       const startIdx = rawText.indexOf('{');

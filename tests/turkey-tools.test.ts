@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import worker, { app } from '../src/index'
 import { ISTANBUL_DISTRICTS } from '../src/routes/public'
+import { runWorkersAiChat, WORKERS_AI_CHAT_MODELS } from '../src/utils/workers-ai'
 
 const mockEnv: any = {
   DB: {
@@ -195,5 +196,21 @@ describe('7 New High-Traffic Turkey & Istanbul Daily Tools Suite', () => {
 
     const salaryRes = await app.request('/ar/salary-calculator-2026', { method: 'GET' }, mockEnv)
     expect(salaryRes.headers.get('cache-control')).toContain('s-maxage=3600')
+  })
+
+  test('Workers AI helper uses active non-deprecated models and automatically falls back on model error', async () => {
+    expect(WORKERS_AI_CHAT_MODELS.join(',')).not.toContain('llama-3.1-8b-instruct-fp8')
+    const called: string[] = []
+    const mockAi = {
+      run: async (model: string) => {
+        called.push(model)
+        if (called.length === 1) throw new Error('5028: deprecated')
+        return { choices: [{ message: { content: '{"title_en":"Senior Sales Representative"}' } }] }
+      }
+    }
+    const result = await runWorkersAiChat(mockAi, { messages: [{ role: 'user', content: 'test' }] })
+    expect(called.length).toBe(2)
+    expect(result.model).toBe(WORKERS_AI_CHAT_MODELS[1])
+    expect(result.text).toContain('Senior Sales Representative')
   })
 })

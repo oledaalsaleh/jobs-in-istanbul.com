@@ -175,6 +175,10 @@ export async function runTelegramScraper(
             details.push(`[SKIP QUALITY] Skipped low-quality listing ${websiteJobUrl}: ${qualityCheck.reason}`);
             scrapedUrls.add(websiteJobUrl);
             processedTgIds.add(`tg-${item.postId}`);
+            if (env.CACHE_KV) {
+              env.CACHE_KV.put('kv_scraped_urls', JSON.stringify([...scrapedUrls]), { expirationTtl: 86400 }).catch(() => {});
+              env.CACHE_KV.put('kv_processed_tg_ids', JSON.stringify([...processedTgIds]), { expirationTtl: 86400 }).catch(() => {});
+            }
             continue;
           }
 
@@ -268,6 +272,9 @@ export async function runTelegramScraper(
           if (qualityCheck.reject) {
             details.push(`[SKIP QUALITY] Skipped low-quality Telegram post ${telegramPostUrl}: ${qualityCheck.reason}`);
             processedTgIds.add(`tg-${item.postId}`);
+            if (env.CACHE_KV) {
+              env.CACHE_KV.put('kv_processed_tg_ids', JSON.stringify([...processedTgIds]), { expirationTtl: 86400 }).catch(() => {});
+            }
             continue;
           }
 

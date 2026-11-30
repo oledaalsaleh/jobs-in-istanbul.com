@@ -75,7 +75,7 @@ Return ONLY a valid JSON object matching the following structure. Do not wrap it
 }
 `;
 
-  const models = ['gemini-2.5-flash', 'gemini-3.5-flash'];
+  const models = ['gemini-2.5-flash', 'gemini-3.5-flash-lite'];
   let currentDelay = delayMs;
 
   for (let attempt = 1; attempt <= retries; attempt++) {
