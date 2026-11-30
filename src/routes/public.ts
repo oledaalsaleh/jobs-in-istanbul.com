@@ -309,6 +309,22 @@ export const ISTANBUL_DISTRICTS = [
   { en: 'Zeytinburnu', ar: 'زيتون بورنو' }
 ];
 
+// Safe one-time CSS minifier (runs once at Worker isolate startup; preserves calc() operators and @media spacing)
+function minifyCssSafe(css: string): string {
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s*\n\s*/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s*([{};:,>~])\s*/g, '$1')
+    .replace(/;}/g, '}')
+    .replace(/@media\s*\(/g, '@media (')
+    .replace(/\band\(/g, 'and (')
+    .trim();
+}
+
+const MINIFIED_THEME_CSS = minifyCssSafe(themeCss);
+const MINIFIED_LAYOUT_CSS = minifyCssSafe(layoutCss);
+
 // Content hash (FNV-1a) so stylesheet URLs change automatically whenever the CSS changes
 function cssHash(input: string): string {
   let h = 0x811c9dc5;
@@ -318,25 +334,44 @@ function cssHash(input: string): string {
   }
   return (h >>> 0).toString(36);
 }
-const THEME_CSS_VERSION = cssHash(themeCss);
-const LAYOUT_CSS_VERSION = cssHash(layoutCss);
+const THEME_CSS_VERSION = cssHash(MINIFIED_THEME_CSS);
+const LAYOUT_CSS_VERSION = cssHash(MINIFIED_LAYOUT_CSS);
 
 // Versioned (?v=hash) URLs are immutable; unversioned requests revalidate quickly
 const cssCacheHeader = (c: any) => c.req.query('v') ? 'public, max-age=31536000, immutable' : 'public, max-age=300, must-revalidate';
 
-// Serve our CSS files directly from the bundled memory
+// Serve our minified CSS files directly from bundled memory
 publicRouter.get('/css/theme.css', (c) => {
-  return c.body(themeCss, 200, {
+  return c.body(MINIFIED_THEME_CSS, 200, {
     'Content-Type': 'text/css; charset=utf-8',
     'Cache-Control': cssCacheHeader(c)
   })
 })
 publicRouter.get('/css/layout.css', (c) => {
-  return c.body(layoutCss, 200, {
+  return c.body(MINIFIED_LAYOUT_CSS, 200, {
     'Content-Type': 'text/css; charset=utf-8',
     'Cache-Control': cssCacheHeader(c)
   })
 })
+
+// Keeps the single visible top header logo eager (fetchpriority="high") while lazy-loading
+// all hidden dropdown, mobile drawer, footer, and below-the-fold images for fast mobile LCP.
+function optimizeLayoutImages(html: string): string {
+  let keptFirstLogo = false;
+  return html.replace(/<img\b([^>]*)>/gi, (_full, attrs: string) => {
+    if (!keptFirstLogo && /class="[^"]*\blogo-img\b/i.test(attrs)) {
+      keptFirstLogo = true;
+      let out = attrs.replace(/\s*loading="lazy"/i, '');
+      if (!/\bdecoding=/i.test(out)) out += ' decoding="async"';
+      if (!/\bfetchpriority=/i.test(out)) out += ' fetchpriority="high"';
+      return `<img${out}>`;
+    }
+    let out = attrs;
+    if (!/\bloading=/i.test(out)) out += ' loading="lazy"';
+    if (!/\bdecoding=/i.test(out)) out += ' decoding="async"';
+    return `<img${out}>`;
+  });
+}
 
 // Base layout helper
 export function renderLayout(c: any, title: string, contentHtml: string, locale: 'ar' | 'en' | 'tr' | 'ru' | 'fa' | 'ur' | 'id' | 'fr' | 'bn' | 'de' | string, seoHtml: string = '') {
@@ -1106,21 +1141,28 @@ export function renderLayout(c: any, title: string, contentHtml: string, locale:
     /(?:^|\/)(?:employer|candidate|admin|auth|login|register|verify|submit-job|install)(?:\/|$)/i.test(requestPath || '')
   );
 
-  return `<!DOCTYPE html>
+  const googleFontHref = isRtl
+    ? 'https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap'
+    : 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap';
+
+  return optimizeLayoutImages(`<!DOCTYPE html>
 <html lang="${locale}" dir="${isRtl ? 'rtl' : 'ltr'}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   ${allowMonetizationAds ? `<!-- Ezoic Privacy / GateKeeper CMP (Must load before ad & analytics scripts) -->
+  <link rel="preconnect" href="https://cmp.gatekeeperconsent.com" crossorigin>
+  <link rel="preconnect" href="https://www.ezojs.com" crossorigin>
+  <link rel="dns-prefetch" href="https://ezoicanalytics.com">
   <script data-cfasync="false" src="https://cmp.gatekeeperconsent.com/min.js"></script>
   <script data-cfasync="false" src="https://the.gatekeeperconsent.com/cmp.min.js"></script>
-  <!-- Ezoic Standalone JavaScript Integration & Analytics -->
+  <!-- Ezoic Standalone JavaScript Integration & Async Analytics -->
   <script async src="//www.ezojs.com/ezoic/sa.min.js"></script>
   <script>
     window.ezstandalone = window.ezstandalone || {};
     ezstandalone.cmd = ezstandalone.cmd || [];
   </script>
-  <script src="//ezoicanalytics.com/analytics.js"></script>` : ''}
+  <script async src="//ezoicanalytics.com/analytics.js"></script>` : ''}
   ${c.env?.GOOGLE_SITE_VERIFICATION && c.env.GOOGLE_SITE_VERIFICATION !== 'ADD_YOUR_GOOGLE_VERIFICATION_CODE_HERE' ? `<meta name="google-site-verification" content="${c.env.GOOGLE_SITE_VERIFICATION}" />` : ''}
   ${c.env?.BING_SITE_VERIFICATION ? `<meta name="msvalidate.01" content="${c.env.BING_SITE_VERIFICATION}" />` : ''}
   ${c.env?.YANDEX_SITE_VERIFICATION ? `<meta name="yandex-verification" content="${c.env.YANDEX_SITE_VERIFICATION}" />` : ''}
@@ -1154,20 +1196,19 @@ export function renderLayout(c: any, title: string, contentHtml: string, locale:
   <!-- Preconnect for performance -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="preconnect" href="https://images.unsplash.com">
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
   <link rel="dns-prefetch" href="https://images.unsplash.com">
-  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="${googleFontHref}" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="${googleFontHref}"></noscript>
   
-  <!-- FontAwesome Icons -->
+  <!-- FontAwesome Icons (non-blocking) -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" media="print" onload="this.media='all'">
   <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"></noscript>
   
-  <!-- Stylesheet -->
+  <!-- Minified Stylesheets (content-hashed, immutable cached) -->
   <link rel="stylesheet" href="/css/theme.css?v=${THEME_CSS_VERSION}">
-  
-  <!-- Layout stylesheet (content-hashed, long-cached) -->
   <link rel="stylesheet" href="/css/layout.css?v=${LAYOUT_CSS_VERSION}">
-  <style>body { font-family: ${isRtl ? "'Cairo', sans-serif" : "'Plus Jakarta Sans', sans-serif"}; }</style>
+  <style>body{font-family:${isRtl ? "'Cairo',system-ui,-apple-system,sans-serif" : "'Plus Jakarta Sans',system-ui,-apple-system,sans-serif"}}.site-footer{content-visibility:auto;contain-intrinsic-size:0 520px}</style>
 </head>
 <body class="${isRtl ? 'rtl' : ''}">
   <!-- Smart Mobile App Banner -->
@@ -2323,7 +2364,7 @@ export function renderLayout(c: any, title: string, contentHtml: string, locale:
     });
   </script>` : ''}
 </body>
-</html>`;
+</html>`);
 }
 
 export function renderNotFoundPage(
@@ -2410,9 +2451,16 @@ publicRouter.get(
   }
 )
 
+// Isolate-level hot RAM cache (60s TTL) so repeated homepage requests skip KV/D1 reads completely
+let memHomeCategories: any[] | null = null;
+let memHomeCategoriesExp = 0;
+let memHomeCompanies: any[] | null = null;
+let memHomeCompaniesExp = 0;
+
 // Homepage for listing jobs
 const homeHandler = async (c: any, locale: 'ar' | 'en' | 'tr' | 'ru' | 'fa' | 'ur') => {
   const db = c.env.DB;
+  const nowMs = Date.now();
 
   // Get query parameters
   const querySearch = c.req.query('search') || '';
@@ -2420,63 +2468,74 @@ const homeHandler = async (c: any, locale: 'ar' | 'en' | 'tr' | 'ru' | 'fa' | 'u
   const queryJobType = c.req.query('type') || '';
   const queryDistrict = c.req.query('district') || '';
   const queryTransit = c.req.query('transit') || '';
+  const isUnfiltered = !queryCategory && !queryJobType && !queryDistrict && !queryTransit && !querySearch;
 
-  // 1. Fetch Categories (KV -> DB -> Fallback)
-  let categories: any[] = [];
+  // 1-3. Fetch Categories, Companies & Recent Jobs in PARALLEL (RAM -> KV -> DB -> Fallback)
+  let categories: any[] = (memHomeCategories && nowMs < memHomeCategoriesExp) ? memHomeCategories : [];
+  let companiesList: any[] = (memHomeCompanies && nowMs < memHomeCompaniesExp) ? memHomeCompanies : [];
+  let jobs: any[] = [];
+
   if (c.env?.CACHE_KV) {
-    try {
-      const kvCats = await c.env.CACHE_KV.get('kv_categories', 'json');
-      if (Array.isArray(kvCats) && kvCats.length > 0) categories = kvCats;
-    } catch (e) {}
+    const [kvCats, kvComps, kvJobs] = await Promise.all([
+      categories.length === 0 ? c.env.CACHE_KV.get('kv_categories', 'json').catch(() => null) : Promise.resolve(null),
+      companiesList.length === 0 ? c.env.CACHE_KV.get('kv_companies', 'json').catch(() => null) : Promise.resolve(null),
+      isUnfiltered ? c.env.CACHE_KV.get('kv_jobs_recent', 'json').catch(() => null) : Promise.resolve(null)
+    ]);
+    if (Array.isArray(kvCats) && kvCats.length > 0) {
+      categories = kvCats;
+      memHomeCategories = kvCats;
+      memHomeCategoriesExp = nowMs + 60_000;
+    }
+    if (Array.isArray(kvComps) && kvComps.length > 0) {
+      companiesList = kvComps;
+      memHomeCompanies = kvComps;
+      memHomeCompaniesExp = nowMs + 60_000;
+    }
+    if (Array.isArray(kvJobs) && kvJobs.length > 0) {
+      jobs = kvJobs;
+    }
   }
-  if (categories.length === 0) {
-    try {
-      const catRows = await safeQuery(() => db.prepare(
-        `SELECT id, slug, data FROM documents WHERE type_id = 'categories' AND status = 'published' AND is_published = 1`
-      ).all(), 1, 50);
-      if (catRows?.results && catRows.results.length > 0) {
-        categories = catRows.results.map((row: any) => ({
-          id: row.id,
-          slug: row.slug,
-          ...JSON.parse(row.data)
-        }));
-        if (c.env?.CACHE_KV && categories.length > 0) {
-          c.env.CACHE_KV.put('kv_categories', JSON.stringify(categories), { expirationTtl: 3600 }).catch(() => {});
-        }
-      }
-    } catch (e) {
-      console.warn('[HOME] DB categories query fallback');
+
+  // Parallel D1 fallback only for datasets that missed RAM + KV
+  const [catRows, compRows] = await Promise.all([
+    categories.length === 0
+      ? safeQuery(() => db.prepare(
+          `SELECT id, slug, data FROM documents WHERE type_id = 'categories' AND status = 'published' AND is_published = 1`
+        ).all(), 1, 50).catch(() => { console.warn('[HOME] DB categories query fallback'); return null; })
+      : Promise.resolve(null),
+    companiesList.length === 0
+      ? safeQuery(() => db.prepare(
+          `SELECT id, slug, data FROM documents WHERE type_id = 'companies' AND status = 'published' AND is_published = 1`
+        ).all(), 1, 50).catch(() => { console.warn('[HOME] DB companies query fallback'); return null; })
+      : Promise.resolve(null)
+  ]);
+
+  if (categories.length === 0 && catRows?.results && catRows.results.length > 0) {
+    categories = catRows.results.map((row: any) => ({
+      id: row.id,
+      slug: row.slug,
+      ...JSON.parse(row.data)
+    }));
+    memHomeCategories = categories;
+    memHomeCategoriesExp = nowMs + 60_000;
+    if (c.env?.CACHE_KV) {
+      c.env.CACHE_KV.put('kv_categories', JSON.stringify(categories), { expirationTtl: 3600 }).catch(() => {});
     }
   }
   if (categories.length === 0) {
     categories = getFallbackCategories();
   }
 
-  // 2. Fetch Companies (KV -> DB -> Fallback)
-  let companiesList: any[] = [];
-  if (c.env?.CACHE_KV) {
-    try {
-      const kvComps = await c.env.CACHE_KV.get('kv_companies', 'json');
-      if (Array.isArray(kvComps) && kvComps.length > 0) companiesList = kvComps;
-    } catch (e) {}
-  }
-  if (companiesList.length === 0) {
-    try {
-      const compRows = await safeQuery(() => db.prepare(
-        `SELECT id, slug, data FROM documents WHERE type_id = 'companies' AND status = 'published' AND is_published = 1`
-      ).all(), 1, 50);
-      if (compRows?.results && compRows.results.length > 0) {
-        companiesList = compRows.results.map((row: any) => ({
-          id: row.id,
-          slug: row.slug,
-          ...JSON.parse(row.data)
-        }));
-        if (c.env?.CACHE_KV && companiesList.length > 0) {
-          c.env.CACHE_KV.put('kv_companies', JSON.stringify(companiesList), { expirationTtl: 3600 }).catch(() => {});
-        }
-      }
-    } catch (e) {
-      console.warn('[HOME] DB companies query fallback');
+  if (companiesList.length === 0 && compRows?.results && compRows.results.length > 0) {
+    companiesList = compRows.results.map((row: any) => ({
+      id: row.id,
+      slug: row.slug,
+      ...JSON.parse(row.data)
+    }));
+    memHomeCompanies = companiesList;
+    memHomeCompaniesExp = nowMs + 60_000;
+    if (c.env?.CACHE_KV) {
+      c.env.CACHE_KV.put('kv_companies', JSON.stringify(companiesList), { expirationTtl: 3600 }).catch(() => {});
     }
   }
   if (companiesList.length === 0) {
@@ -2486,19 +2545,6 @@ const homeHandler = async (c: any, locale: 'ar' | 'en' | 'tr' | 'ru' | 'fa' | 'u
   const companiesMap = new Map();
   for (const comp of companiesList) {
     companiesMap.set(comp.id, comp);
-  }
-
-  // 3. Build Jobs Query with Filters (KV -> DB -> Fallback)
-  let jobs: any[] = [];
-  const isUnfiltered = !queryCategory && !queryJobType && !queryDistrict && !queryTransit && !querySearch;
-
-  if (isUnfiltered && c.env?.CACHE_KV) {
-    try {
-      const kvJobs = await c.env.CACHE_KV.get('kv_jobs_recent', 'json');
-      if (Array.isArray(kvJobs) && kvJobs.length > 0) {
-        jobs = kvJobs;
-      }
-    } catch (e) {}
   }
 
   if (jobs.length === 0) {
@@ -3546,9 +3592,8 @@ const homeHandler = async (c: any, locale: 'ar' | 'en' | 'tr' | 'ru' | 'fa' | 'u
     seoMetaOpts.title = `${baseHomeTitle[locale] || baseHomeTitle.en}${pageSuffix}`;
   }
   const seoHtml = generateMetaTags(locale, 'home', seoMetaOpts) + (currentPage === 1 && !hasAdhocFilters ? generateJsonLd(locale, 'home', seoMetaOpts) : '');
-  c.header('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=0');
-  c.header('CDN-Cache-Control', 'no-cache, no-store, max-age=0');
-  c.header('Cloudflare-CDN-Cache-Control', 'no-cache, no-store, max-age=0');
+  c.header('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=3600');
+  c.header('CDN-Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
   return c.html(renderLayout(c, locale === 'ar' ? 'فرص عمل في إسطنبول' : 'Istanbul Jobs Vacancies', html, locale, seoHtml));
 }
 

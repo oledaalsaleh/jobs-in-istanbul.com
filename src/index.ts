@@ -217,6 +217,10 @@ function applySecurityHeaders(headers: Headers): Headers {
   return headers;
 }
 
+// Isolate-level RAM cache for edge_cache_version (20s TTL) to avoid a remote KV read on every single edge hit
+let memEdgeCacheVersion: string | null = null;
+let memEdgeCacheVersionExp = 0;
+
 // Export the application for both HTTP requests (fetch) and Cron triggers (scheduled)
 export default {
   async fetch(request: Request, env: any, ctx: any) {
@@ -277,8 +281,11 @@ export default {
       });
     }
 
-    // Direct Root "/" dispatch: serves 200 OK directly with full HTML and AdSense verification tags
-    if (url.pathname === '/' || url.pathname === '') {
+    // Static versioned CSS & media assets bypass KV version lookup for zero-overhead instant serving
+    if (
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      (url.pathname.startsWith('/css/') || url.pathname.startsWith('/public/images/') || url.pathname === '/favicon.ico' || url.pathname === '/icon-192.png')
+    ) {
       const res = await publicRouter.fetch(request, env, ctx);
       const secureHeaders = new Headers(res.headers);
       applySecurityHeaders(secureHeaders);
@@ -430,13 +437,22 @@ export default {
 
     // Build unique cache key URL with dynamic cache versioning for instant global edge invalidation
     let cacheVersion = 'v3';
-    if (env.CACHE_KV) {
+    const nowTs = Date.now();
+    if (memEdgeCacheVersion && nowTs < memEdgeCacheVersionExp && !url.searchParams.has('nocache')) {
+      cacheVersion = memEdgeCacheVersion;
+    } else if (env.CACHE_KV) {
       try {
         cacheVersion = (await env.CACHE_KV.get('edge_cache_version')) || 'v3';
+        memEdgeCacheVersion = cacheVersion;
+        memEdgeCacheVersionExp = nowTs + 20_000;
       } catch (e) {}
     }
     const cacheUrl = new URL(url.toString());
     cacheUrl.searchParams.set('__cv', cacheVersion);
+    if (url.pathname === '/' || url.pathname === '') {
+      // Partition root "/" edge cache cleanly by detected visitor language
+      cacheUrl.searchParams.set('__lang', getTargetLocale());
+    }
 
     const cacheKey = isCacheEligible ? new Request(cacheUrl.toString(), {
       method: 'GET',
@@ -500,14 +516,18 @@ export default {
             // Strip set-cookie so Cloudflare Edge doesn't treat public pages as private sessions
             cacheHeaders.delete('set-cookie');
             // Preserve explicit long-TTL Cache-Control from tool/static/blog routes (e.g. s-maxage=3600 / 1800 / 86400);
-            // fall back to 2-minute edge cache for dynamic job listings & homepages.
+            // use fast 5-minute edge cache + 1-hour stale-while-revalidate for dynamic homepages & listings.
             const existingCc = cacheHeaders.get('Cache-Control') || '';
             const sMaxMatch = existingCc.match(/s-maxage=(\d+)/i);
             const hasLongEdgeTtl = Boolean(sMaxMatch && parseInt(sMaxMatch[1], 10) > 120 && !/no-store|private/i.test(existingCc));
             if (!hasLongEdgeTtl) {
-              cacheHeaders.set('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=120, stale-while-revalidate=300');
+              cacheHeaders.set('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=3600');
+              cacheHeaders.set('CDN-Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
             } else if (!cacheHeaders.has('CDN-Cache-Control')) {
               cacheHeaders.set('CDN-Cache-Control', `public, max-age=${sMaxMatch![1]}, stale-while-revalidate=86400`);
+            }
+            if (url.pathname === '/' || url.pathname === '') {
+              cacheHeaders.set('Vary', 'Accept-Language');
             }
             cacheHeaders.set('X-Edge-Cache', 'MISS');
             applySecurityHeaders(cacheHeaders);

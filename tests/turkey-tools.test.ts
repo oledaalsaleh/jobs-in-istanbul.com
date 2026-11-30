@@ -237,4 +237,29 @@ describe('7 New High-Traffic Turkey & Istanbul Daily Tools Suite', () => {
     expect(appAdsRes.status).toBe(200)
     expect(await appAdsRes.text()).toContain('pub-2220383290034920')
   })
+
+  test('Performance & Core Web Vitals: non-blocking fonts, async analytics, lazy non-LCP images, minified immutable CSS, and cached homepage', async () => {
+    const arRes = await app.request('/ar/dilekce-generator', { method: 'GET' }, mockEnv)
+    const arHtml = await arRes.text()
+    expect(arHtml).toContain('family=Cairo:wght@400;600;700;800')
+    expect(arHtml).not.toContain('Plus+Jakarta+Sans')
+    expect(arHtml).toContain('<script async src="//ezoicanalytics.com/analytics.js"></script>')
+    expect(arHtml).toContain('fetchpriority="high"')
+    const eagerImgs = [...arHtml.matchAll(/<img\b[^>]*>/gi)].filter(m => !/loading="lazy"/i.test(m[0]))
+    expect(eagerImgs.length).toBe(1)
+
+    const enRes = await app.request('/en/dilekce-generator', { method: 'GET' }, mockEnv)
+    const enHtml = await enRes.text()
+    expect(enHtml).toContain('family=Plus+Jakarta+Sans:wght@400;600;700;800')
+    expect(enHtml).not.toContain('family=Cairo')
+
+    const cssRes = await app.request('/css/theme.css?v=test123', { method: 'GET' }, mockEnv)
+    expect(cssRes.status).toBe(200)
+    expect(cssRes.headers.get('cache-control')).toContain('immutable')
+    expect(await cssRes.text()).not.toContain('/*')
+
+    const homeRes = await app.request('/ar', { method: 'GET' }, mockEnv)
+    expect(homeRes.headers.get('cache-control')).toContain('s-maxage=300')
+    expect(homeRes.headers.get('cloudflare-cdn-cache-control')).toBeNull()
+  })
 })
