@@ -120,13 +120,14 @@ describe('Istanbul Jobs Portal Smoke Tests', () => {
     }
   };
 
-  test('GET / loads root homepage directly with 200 OK and Google AdSense verification meta tag', async () => {
+  test('GET / loads root homepage directly with 200 OK and Ezoic monetization scripts (without AdSense)', async () => {
     const res = await app.request('/', {}, mockEnv)
     expect(res.status).toBe(200)
     const text = await res.text()
-    expect(text).toContain('name="google-adsense-account"')
-    expect(text).toContain('ca-pub-2220383290034920')
-    expect(text).toContain('pagead2.googlesyndication.com')
+    expect(text).toContain('//www.ezojs.com/ezoic/sa.min.js')
+    expect(text).toContain('cmp.gatekeeperconsent.com/min.js')
+    expect(text).not.toContain('name="google-adsense-account"')
+    expect(text).not.toContain('pagead2.googlesyndication.com')
     expect(text).toContain('href="/ar/about"')
     expect(text).toContain('href="/ar/contact"')
     expect(text).toContain('career-guides-section')

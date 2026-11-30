@@ -1139,11 +1139,6 @@ export function renderLayout(c: any, title: string, contentHtml: string, locale:
     gtag('js', new Date());
     gtag('config', '${c.env?.GA4_MEASUREMENT_ID || 'G-9DQNV5MNFF'}', { send_page_view: true });
   </script>
-  <!-- Google AdSense Account Verification & Auto-Ads (suppressed on 404/noindex/auth/form-only screens per AdSense Policy) -->
-  <meta name="google-adsense-account" content="ca-pub-2220383290034920">
-  ${allowMonetizationAds
-    ? '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2220383290034920" crossorigin="anonymous"></script>'
-    : ''}
   ${seoHtml ? seoHtml : `<title>${title} | ${t.tagline}</title>`}
 
   <!-- كود ربط ملف معلومات التطبيق Manifest -->
@@ -2271,17 +2266,17 @@ export function renderLayout(c: any, title: string, contentHtml: string, locale:
     <span>${locale === 'ar' ? 'أضف إعلانك مجاناً' : (locale === 'tr' ? 'Ücretsiz İlan Ekle' : 'Post a Job Free')}</span>
   </a>
 
-  <!-- Cookie Consent Banner for Google AdSense & GDPR/KVKK Compliance -->
+  <!-- Cookie Consent Banner for Ezoic, Analytics & GDPR/KVKK Compliance -->
   <div id="cookie-consent-banner" style="display: none; position: fixed; bottom: 0; left: 0; right: 0; z-index: 99999; background: rgba(15, 23, 42, 0.96); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); color: #f8fafc; padding: 16px 24px; border-top: 1px solid rgba(255,255,255,0.12); box-shadow: 0 -8px 24px rgba(0,0,0,0.25);">
     <div style="max-width: 1200px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;">
       <div style="flex: 1 1 500px; display: flex; align-items: flex-start; gap: 12px;">
         <span style="font-size: 1.5rem; line-height: 1;">🍪</span>
         <div style="font-size: 0.9rem; line-height: 1.6; color: #e2e8f0;">
           ${locale === 'ar' 
-            ? `نحن نستخدم ملفات تعريف الارتباط (Cookies) بما في ذلك إعلانات Google AdSense وGoogle Analytics لتحسين تجربتك، وتخصيص الإعلانات والمحتوى، وتحليل حركة الزوار. لمزيد من التفاصيل، يرجى مراجعة <a href="/${locale}/privacy" style="color: #60a5fa; text-decoration: underline; font-weight: 600;">سياسة الخصوصية وملفات تعريف الارتباط</a>.`
+            ? `نحن نستخدم ملفات تعريف الارتباط (Cookies) بما في ذلك شبكة إعلانات Ezoic وGoogle Analytics لتحسين تجربتك، وتخصيص الإعلانات والمحتوى، وتحليل حركة الزوار. لمزيد من التفاصيل، يرجى مراجعة <a href="/${locale}/privacy" style="color: #60a5fa; text-decoration: underline; font-weight: 600;">سياسة الخصوصية وملفات تعريف الارتباط</a>.`
             : locale === 'tr'
-            ? `Web sitemizde gezinme deneyiminizi geliştirmek, Google AdSense ve Google Analytics ile kişiselleştirilmiş reklam ve içerikler sunmak ve ziyaretçi trafiğini analiz etmek için çerezler (cookies) kullanılmaktadır. Detaylar: <a href="/${locale}/privacy" style="color: #60a5fa; text-decoration: underline; font-weight: 600;">Gizlilik ve Çerez Politikası</a>.`
-            : `We use cookies (including Google AdSense and Google Analytics) to improve your experience, serve personalized ads and content, and analyze our web traffic. For details, please review our <a href="/${locale}/privacy" style="color: #60a5fa; text-decoration: underline; font-weight: 600;">Privacy & Cookie Policy</a>.`
+            ? `Web sitemizde gezinme deneyiminizi geliştirmek, Ezoic reklam ağı ve Google Analytics ile kişiselleştirilmiş reklam ve içerikler sunmak ve ziyaretçi trafiğini analiz etmek için çerezler (cookies) kullanılmaktadır. Detaylar: <a href="/${locale}/privacy" style="color: #60a5fa; text-decoration: underline; font-weight: 600;">Gizlilik ve Çerez Politikası</a>.`
+            : `We use cookies (including Ezoic advertising services and Google Analytics) to improve your experience, serve personalized ads and content, and analyze our web traffic. For details, please review our <a href="/${locale}/privacy" style="color: #60a5fa; text-decoration: underline; font-weight: 600;">Privacy & Cookie Policy</a>.`
           }
         </div>
       </div>
@@ -5995,7 +5990,7 @@ publicRouter.get('/:locale/privacy', (c) => {
       <div class="glass-card" style="padding: 35px 30px; border-radius: var(--radius-lg); text-align: center; margin-bottom: 30px; border-top: 4px solid var(--primary); background: linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(245,247,250,0.95) 100%); shadow: 0 10px 30px rgba(0,0,0,0.05);">
         <div style="display: inline-flex; align-items: center; gap: 8px; background: rgba(37, 99, 235, 0.08); color: var(--primary); font-size: 0.85rem; font-weight: 700; padding: 6px 16px; border-radius: 50px; margin-bottom: 16px;">
           <svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-5.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8subscriptionz"/></svg>
-          Google AdSense, Google Play, GDPR & KVKK Compliant
+          Ezoic, Google Play, GDPR & KVKK Compliant
         </div>
         
         <h1 class="hero-title-gradient" style="font-size: 2.1rem; font-weight: 800; margin-bottom: 12px; line-height: 1.3;">
@@ -6049,10 +6044,10 @@ publicRouter.get('/:locale/privacy', (c) => {
 
           <hr style="border: none; border-top: 1px solid var(--border-color); margin: 25px 0;" />
 
-          <h3 style="font-size: 1.25rem; font-weight: 700; color: var(--text-dark); margin-bottom: 14px;">1.1 إعلانات جوجل وملفات تعريف الارتباط (Google AdSense & Cookies)</h3>
+          <h3 style="font-size: 1.25rem; font-weight: 700; color: var(--text-dark); margin-bottom: 14px;">1.1 الإعلانات وملفات تعريف الارتباط (Ezoic & Advertising Cookies)</h3>
           <div style="background: rgba(37, 99, 235, 0.04); padding: 20px; border-radius: 12px; border-right: 4px solid var(--primary); margin-bottom: 20px;">
             <p style="font-size: 0.98rem; line-height: 1.8; color: var(--text-body); margin-bottom: 12px;">
-              يستخدم موقعنا شبكة إعلانات <strong>Google AdSense</strong> لعرض الإعلانات عند زيارتكم لموقعنا الإلكتروني. يُرجى ملاحظة البنود الأساسية التالية وفقاً لسياسات Google AdSense وبرامج الإعلانات:
+              يستخدم موقعنا منصة <strong>Ezoic</strong> وشركاء الإعلان المعتمدين لعرض الإعلانات عند زيارتكم لموقعنا الإلكتروني. يُرجى ملاحظة البنود الأساسية التالية وفقاً لسياسات الخصوصية وبرامج الإعلانات:
             </p>
             <ul style="line-height: 1.8; color: var(--text-body); padding-right: 20px; font-size: 0.96rem; margin-bottom: 0;">
               <li style="margin-bottom: 10px;">
@@ -6144,10 +6139,10 @@ publicRouter.get('/:locale/privacy', (c) => {
 
           <hr style="border: none; border-top: 1px solid var(--border-color); margin: 25px 0;" />
 
-          <h3 style="font-size: 1.25rem; font-weight: 700; color: var(--text-dark); margin-bottom: 14px;">2.1 Google AdSense & Advertising Cookies</h3>
+          <h3 style="font-size: 1.25rem; font-weight: 700; color: var(--text-dark); margin-bottom: 14px;">2.1 Ezoic & Advertising Cookies</h3>
           <div style="background: rgba(37, 99, 235, 0.04); padding: 20px; border-radius: 12px; border-left: 4px solid var(--primary); margin-bottom: 20px;">
             <p style="font-size: 0.98rem; line-height: 1.8; color: var(--text-body); margin-bottom: 12px;">
-              Our website uses <strong>Google AdSense</strong> to display advertisements. In accordance with Google AdSense program policies, please take note of the following mandatory disclosures:
+              Our website uses <strong>Ezoic</strong> and authorized advertising partners to display advertisements. Please review the following mandatory privacy disclosures:
             </p>
             <ul style="line-height: 1.8; color: var(--text-body); padding-left: 20px; font-size: 0.96rem; margin-bottom: 0;">
               <li style="margin-bottom: 10px;">
@@ -6239,10 +6234,10 @@ publicRouter.get('/:locale/privacy', (c) => {
 
           <hr style="border: none; border-top: 1px solid var(--border-color); margin: 25px 0;" />
 
-          <h3 style="font-size: 1.25rem; font-weight: 700; color: var(--text-dark); margin-bottom: 14px;">3.1 Google AdSense ve Reklam Çerezleri</h3>
+          <h3 style="font-size: 1.25rem; font-weight: 700; color: var(--text-dark); margin-bottom: 14px;">3.1 Ezoic ve Reklam Çerezleri</h3>
           <div style="background: rgba(37, 99, 235, 0.04); padding: 20px; border-radius: 12px; border-left: 4px solid var(--primary); margin-bottom: 20px;">
             <p style="font-size: 0.98rem; line-height: 1.8; color: var(--text-body); margin-bottom: 12px;">
-              Web sitemizde reklam sunumu için <strong>Google AdSense</strong> kullanılmaktadır. Google AdSense program politikaları gereğince lütfen aşağıdaki zorunlu bilgilendirmeleri inceleyiniz:
+              Web sitemizde reklam sunumu için <strong>Ezoic</strong> ve yetkili reklam ortakları kullanılmaktadır. Gizlilik politikaları gereğince lütfen aşağıdaki bilgilendirmeleri inceleyiniz:
             </p>
             <ul style="line-height: 1.8; color: var(--text-body); padding-left: 20px; font-size: 0.96rem; margin-bottom: 0;">
               <li style="margin-bottom: 10px;">
@@ -6496,10 +6491,10 @@ publicRouter.get('/:locale/terms', (c) => {
             </h2>
             <p style="color: var(--text-body); line-height: 1.7; font-size: 0.98rem; margin: 0;">
               ${locale === 'ar'
-                ? 'للحفاظ على مجانية المنصة بالكامل للباحثين عن عمل، قد نعرض إعلانات عبر شبكات إعلانية معتمدة مثل Google AdSense. يتم فصل المحتوى التحريري ونتائج الوظائف بشكل كامل ومستقل عن الإعلانات، ويلتزم المستخدم بمراجعة سياسة الخصوصية وملفات تعريف الارتباط الخاصة بنا.'
+                ? 'للحفاظ على مجانية المنصة بالكامل للباحثين عن عمل، قد نعرض إعلانات عبر شبكات إعلانية معتمدة مثل Ezoic. يتم فصل المحتوى التحريري ونتائج الوظائف بشكل كامل ومستقل عن الإعلانات، ويلتزم المستخدم بمراجعة سياسة الخصوصية وملفات تعريف الارتباط الخاصة بنا.'
                 : locale === 'tr'
-                ? 'Platformun iş arayanlar için tamamen ücretsiz kalmasını sağlamak amacıyla Google AdSense gibi yetkili reklam ağları üzerinden reklam gösterilebilir. Editoryal rehberler ve iş ilanları reklam içeriklerinden tamamen bağımsızdır.'
-                : 'To keep our portal 100% free for job seekers, we may display ads served by authorized networks including Google AdSense. Editorial career guides and job listings remain independent from third-party advertisements.'}
+                ? 'Platformun iş arayanlar için tamamen ücretsiz kalmasını sağlamak amacıyla Ezoic gibi yetkili reklam ağları üzerinden reklam gösterilebilir. Editoryal rehberler ve iş ilanları reklam içeriklerinden tamamen bağımsızdır.'
+                : 'To keep our portal 100% free for job seekers, we may display ads served by authorized networks including Ezoic. Editorial career guides and job listings remain independent from third-party advertisements.'}
             </p>
           </div>
         </div>
